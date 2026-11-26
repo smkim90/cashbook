@@ -2,10 +2,11 @@
 
 로컬용 server.py 와 같은 API를 Cloud Functions + Firestore 로 제공한다. 화면(app.js 등)은 어느 쪽에서도 그대로 돈다.
 화면 파일은 Firebase Hosting 이 내려주고, /api/** 요청만 여기로 온다 (firebase.json 의 rewrites).
+main 브랜치에 푸시하면 GitHub Actions 가 올린다 (.github/workflows/deploy.yml).
 
 로그인: 아이디 = 오늘 날짜 8자리, 비밀번호 = 인증 앱 6자리(TOTP). 한 번 로그인하면 12시간.
 인증 앱과 나눠 가진 키는 Secret Manager 의 CASHBOOK_TOTP_KEY 에만 있다 (화면으로도, Firestore 로도 나가지 않는다).
-  넣기/바꾸기:  firebase functions:secrets:set CASHBOOK_TOTP_KEY   (바꾼 뒤에는 firebase deploy --only functions)
+  넣기/바꾸기:  firebase functions:secrets:set CASHBOOK_TOTP_KEY   (바꾼 뒤에는 tools/deploy.sh --only functions 로 다시 올려야 새 키가 쓰인다)
   보기:        firebase functions:secrets:access CASHBOOK_TOTP_KEY
 
 Firestore (firestore.rules 로 밖에서는 전혀 읽고 쓸 수 없게 막는다. 여기서만 쓴다)
