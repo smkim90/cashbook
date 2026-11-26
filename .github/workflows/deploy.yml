@@ -1,0 +1,46 @@
+# main 에 푸시하면 가계부를 Firebase(your-firebase-project)에 올린다.
+#
+# 구글 로그인은 키 파일 없이 한다(Workload Identity Federation). 이 저장소(smkim90/cashbook)의 main 브랜치에서
+# 도는 작업만 배포용 계정(github-deploy)을 쓸 수 있게 구글 쪽에 설정해 두었다. GitHub 에 저장해 둔 비밀 값은 없다.
+# 가계부 데이터와 인증 앱 키는 여기를 거치지 않는다 (데이터는 Firestore, 키는 Secret Manager 에만 있다).
+name: 배포
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write   # 구글에 "이 저장소의 main 에서 도는 작업"임을 증명하는 데 쓴다
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 구글 로그인 (키 파일 없이)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/000000000000/locations/global/workloadIdentityPools/github/providers/cashbook
+          service_account: github-deploy@your-firebase-project.iam.gserviceaccount.com
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 서버 코드용 패키지 설치
+        run: python -m venv functions/venv && functions/venv/bin/pip install --quiet -r functions/requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Firebase에 배포
+        run: npx --yes firebase-tools@15.37.0 deploy --only firestore:rules,functions,hosting --project your-firebase-project --non-interactive --force
