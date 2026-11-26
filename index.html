@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="ko" class="locked"><!-- 로그인하고 데이터를 받아 오기 전에는 메뉴를 감춘다 (맨 아래 스크립트가 locked를 뗀다) -->
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0e1115">
+  <title>가계부</title>
+  <!-- 주소에 시각을 붙여 항상 최신 파일을 받는다. 브라우저가 예전 파일을 기억해 옛 코드가 도는 것을 막는다. -->
+  <script>document.write('<link rel="stylesheet" href="style.css?v=' + Date.now() + '">');</script>
+  <noscript><link rel="stylesheet" href="style.css"></noscript>
+</head>
+<body>
+  <!-- 글로벌 메뉴 -->
+  <header class="topbar">
+    <div class="topbar-in">
+      <strong class="brand">가계부</strong>
+      <nav class="gnb" aria-label="주 메뉴">
+        <a href="#dash" data-view="dash">대시보드</a>
+        <a href="#ledger" data-view="ledger">내역 관리</a>
+        <a href="#cal" data-view="cal">달력</a>
+        <a href="#stats" data-view="stats">월별 통계</a>
+        <a href="#bulk" data-view="bulk">일괄 추가</a>
+      </nav>
+      <button type="button" class="btn small logout" id="logoutBtn">로그아웃</button>
+    </div>
+  </header>
+
+  <!-- 화면 1: 내역 관리 -->
+  <div class="app" id="viewLedger" hidden>
+    <!-- 왼쪽: 월별 내역 -->
+    <main class="ledger">
+      <header class="ledger-head">
+        <div class="month-nav">
+          <button type="button" class="icon-btn" id="monthPrev" aria-label="이전 달">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+          </button>
+          <h1 id="monthLabel"></h1>
+          <button type="button" class="icon-btn" id="monthNext" aria-label="다음 달">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+          <button type="button" class="btn small" id="monthToday">이번 달</button>
+        </div>
+        <div class="tabs" id="filterTabs" role="group" aria-label="내역 필터">
+          <button type="button" data-filter="all" class="on">전체</button>
+          <button type="button" data-filter="income">수입</button>
+          <button type="button" data-filter="expense">지출</button>
+        </div>
+      </header>
+
+      <div class="search" role="search">
+        <svg class="mag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input id="search" type="text" autocomplete="off" placeholder="내역 · 거래처 · 카테고리 · 수단 · 금액 검색" aria-label="내역 검색">
+        <button type="button" class="icon-btn sm" id="searchClear" aria-label="검색어 지우기" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <section class="list" id="list" aria-label="내역"></section>
+    </main>
+
+    <!-- 오른쪽: 입력 -->
+    <aside class="panel" id="panel">
+      <form id="entryForm" novalidate autocomplete="off">
+        <div class="panel-head">
+          <h2 id="panelTitle">새 내역</h2>
+          <div class="seg" id="typeSeg" role="group" aria-label="수입 또는 지출">
+            <button type="button" data-type="expense">지출</button>
+            <button type="button" data-type="income">수입</button>
+          </div>
+          <!-- 수정 중에는 지출/수입 전환 대신 이 버튼들이 보인다 -->
+          <div class="head-actions" id="editActions" hidden>
+            <button type="button" class="btn small danger" id="deleteBtn">삭제</button>
+            <button type="button" class="btn small" id="cancelBtn">취소</button>
+          </div>
+        </div>
+
+        <div class="form-cols">
+          <!-- 왼쪽: 매번 채우는 것 (금액 · 내역 · 거래처 · 카테고리 · 수단 · 고정지출) -->
+          <div class="form-col col-main">
+            <div class="card row-card">
+              <label class="label" for="amount">금액</label>
+              <div class="amount-box">
+                <input id="amount" type="text" inputmode="numeric" placeholder="0" aria-describedby="amountErr">
+                <span>원</span>
+              </div>
+              <p class="error" id="amountErr" hidden>금액을 입력하세요</p>
+            </div>
+
+            <div class="card row-card">
+              <label class="label" for="memo">내역</label>
+              <input id="memo" class="bare-in" type="text" maxlength="100">
+              <p class="error" id="memoErr" hidden>내역을 입력하세요</p>
+            </div>
+
+            <div class="card row-card">
+              <label class="label k-payee" for="payee">거래처</label>
+              <input id="payee" class="bare-in" type="text" maxlength="40">
+              <p class="error" id="payeeErr" hidden>거래처를 입력하세요</p>
+            </div>
+
+            <!-- 카테고리 대/소, 수단·계좌 (app.js가 그림) -->
+            <div id="groups"></div>
+
+            <label class="card row-card switch-row" id="fixedRow">
+              <span class="label k-fixed">고정지출</span>
+              <input type="checkbox" id="fixed">
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+          </div>
+
+          <!-- 오른쪽: 날짜 · 시간, 그 아래 저장 -->
+          <div class="form-col col-date">
+            <div class="card">
+              <div class="field-head">
+                <span class="label">날짜</span>
+                <strong id="dateLabel"></strong>
+              </div>
+              <div class="cal" id="cal"></div>
+              <div class="time-row">
+                <span class="label">시간</span>
+                <div class="time-box">
+                  <input id="hh" type="text" inputmode="numeric" maxlength="2" aria-label="시">
+                  <span aria-hidden="true">:</span>
+                  <input id="mm" type="text" inputmode="numeric" maxlength="2" aria-label="분">
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="actions">
+            <button type="submit" class="btn primary" id="saveBtn">저장</button>
+          </div>
+        </div>
+      </form>
+    </aside>
+  </div>
+
+  <!-- 화면 2: 월별 통계 -->
+  <section class="stats" id="viewStats" aria-label="월별 통계" hidden>
+    <header class="ledger-head">
+      <div class="month-nav">
+        <button type="button" class="icon-btn" id="statsPrev" aria-label="이전 달">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+        </button>
+        <h1 id="statsLabel"></h1>
+        <button type="button" class="icon-btn" id="statsNext" aria-label="다음 달">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+        <button type="button" class="btn small" id="statsToday">이번 달</button>
+      </div>
+      <div class="tabs" id="statsType" role="group" aria-label="분석할 종류">
+        <button type="button" data-type="expense">지출</button>
+        <button type="button" data-type="income">수입</button>
+      </div>
+    </header>
+
+    <div class="kpis" id="kpis"></div>
+
+    <div class="stats-grid">
+      <section class="scard">
+        <h2><span id="catTitle"></span><span class="scard-total" id="catTotal"></span></h2>
+        <div class="bars" id="catBars"></div>
+      </section>
+      <div class="stats-col">
+        <section class="scard">
+          <h2><span id="payTitle"></span></h2>
+          <div class="bars narrow" id="payBars"></div>
+        </section>
+        <!-- 이 달의 고정지출 내역만 (지출을 볼 때만 표시) -->
+        <section class="scard" id="fixedCard">
+          <h2><span class="label k-fixed">고정지출</span><span class="scard-total" id="fixedTotal"></span></h2>
+          <div class="fixed-list" id="fixedList"></div>
+        </section>
+      </div>
+    </div>
+
+    <div class="stats-grid even">
+      <section class="scard">
+        <h2><span id="topPayeeTitle"></span><small>금액(건수)</small></h2>
+        <div class="bars" id="topPayee"></div>
+      </section>
+      <section class="scard">
+        <h2><span id="topMemoTitle"></span><small>금액(건수)</small></h2>
+        <div class="bars" id="topMemo"></div>
+      </section>
+    </div>
+  </section>
+
+  <!-- 화면 3: 대시보드 (달을 넘나드는 흐름) -->
+  <section class="stats" id="viewDash" aria-label="대시보드" hidden>
+    <header class="ledger-head">
+      <h1 class="page-title">대시보드</h1>
+    </header>
+
+    <section class="scard">
+      <h2>
+        <span>월별 추이 <small>최근 6개월</small></span>
+        <span class="legend" aria-hidden="true">
+          <span><i class="sw income"></i>수입</span>
+          <span><i class="sw expense"></i>지출</span>
+        </span>
+      </h2>
+      <div class="trend">
+        <div class="chart-wrap" id="trendChart"></div>
+        <table class="trend-table" id="trendTable"></table>
+      </div>
+    </section>
+  </section>
+
+  <!-- 화면 5: 달력 (날짜별 수입·지출, 날짜를 누르면 그날 내역) -->
+  <section class="stats wide" id="viewCal" aria-label="달력" hidden>
+    <header class="ledger-head">
+      <div class="month-nav">
+        <button type="button" class="icon-btn" id="calPrev" aria-label="이전 달"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <h1 id="calLabel"></h1>
+        <button type="button" class="icon-btn" id="calNext" aria-label="다음 달"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+        <button type="button" class="btn small" id="calToday">이번 달</button>
+      </div>
+      <div class="calv-sum" id="calSum"></div>
+    </header>
+    <div class="calv-grid">
+      <section class="scard">
+        <div class="calv-wd" aria-hidden="true"><span class="sun">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span><span>주 합계</span></div>
+        <div class="calv-days" id="calDays"></div>
+      </section>
+      <section class="scard">
+        <h2><span id="calDayTitle"></span><span class="scard-total" id="calDayTotal"></span></h2>
+        <div id="calDayList"></div>
+      </section>
+    </div>
+  </section>
+
+  <!-- 화면 4: 일괄 추가 (표에 여러 줄을 적고 한 번에 저장) -->
+  <section class="bulk" id="viewBulk" aria-label="일괄 추가" hidden>
+    <header class="ledger-head">
+      <h1 class="page-title">일괄 추가</h1>
+      <div class="bulk-actions">
+        <span class="bulk-sum" id="bulkSum"></span>
+        <button type="button" class="btn" id="bulkClear">비우기</button>
+        <button type="button" class="btn primary" id="bulkSave">모두 저장</button>
+      </div>
+    </header>
+    <p class="bulk-hint">
+      한 줄이 내역 하나입니다. <kbd>Tab</kbd> 옆 칸 · <kbd>Enter</kbd> 아래 칸 · <kbd>Shift</kbd>+<kbd>Enter</kbd> 위 칸 ·
+      <kbd>⌘/Ctrl</kbd>+<kbd>Enter</kbd> 모두 저장. 거래처를 적으면 지난 내역대로 카테고리·수단이 채워집니다.
+    </p>
+    <!-- 다른 곳에서 가져온 데이터를 AI로 양식에 맞춘 뒤 붙여 넣는 곳 -->
+    <section class="bulk-import" aria-label="CSV로 넣기">
+      <div class="bulk-import-head">
+        <p><strong>다른 곳의 데이터 넣기</strong> ① 양식 복사 → ② 가져온 원본과 함께 AI에게 전달 → ③ 받은 CSV를 아래에 붙여 넣고 표에 넣기</p>
+        <button type="button" class="btn small" id="bulkGuide">양식 복사</button>
+      </div>
+      <textarea id="bulkCsv" rows="3" spellcheck="false" aria-label="CSV 붙여넣기" placeholder="구분,날짜,시간,금액,내역,거래처,카테고리대,카테고리소,수단,고정"></textarea>
+      <div class="bulk-import-foot">
+        <p id="bulkImportMsg" role="status" hidden></p>
+        <button type="button" class="btn small" id="bulkImport">표에 넣기</button>
+      </div>
+    </section>
+
+    <p class="bulk-msg" id="bulkMsg" role="alert" hidden></p>
+    <div class="bulk-wrap">
+      <table class="bulk-table">
+        <thead>
+          <tr>
+            <th class="b-no" scope="col">#</th>
+            <th style="width:84px" scope="col">구분</th>
+            <th style="width:150px" scope="col">날짜</th>
+            <th style="width:124px" scope="col">시간</th>
+            <th style="width:124px" scope="col">금액</th>
+            <th scope="col">내역</th>
+            <th scope="col">거래처</th>
+            <th style="width:150px" scope="col">카테고리 대</th>
+            <th style="width:136px" scope="col">카테고리 소</th>
+            <th style="width:150px" scope="col">수단 · 계좌</th>
+            <th class="b-chk" scope="col">고정</th>
+            <th class="b-del" scope="col"><span class="sr-only">줄 삭제</span></th>
+          </tr>
+        </thead>
+        <tbody id="bulkBody"></tbody>
+      </table>
+    </div>
+    <p class="bulk-dup-note" id="bulkDupNote" hidden></p>
+    <datalist id="bulkMemoList"></datalist>
+    <datalist id="bulkPayeeList"></datalist>
+  </section>
+
+  <!-- 통계에서 소분류를 눌렀을 때 뜨는 내역 목록 -->
+  <dialog class="modal" id="entryModal" aria-labelledby="modalTitle">
+    <header class="modal-head">
+      <div>
+        <h2 id="modalTitle"></h2>
+        <p id="modalSub"></p>
+      </div>
+      <button type="button" class="icon-btn" id="modalClose" aria-label="닫기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+    <div class="modal-body" id="modalBody"></div>
+  </dialog>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script>
+    // 스크립트도 같은 이유로 시각을 붙여 불러온다.
+    // 순서: 로그인(auth.js) → 서버에서 데이터 받기(store.js) → 가계부 본체(app.js)
+    (function () {
+      var v = Date.now();
+      function load(src, onload) {
+        var s = document.createElement('script');
+        s.src = src + '?v=' + v;
+        s.async = false; // 적힌 순서대로 실행
+        if (onload) s.onload = onload;
+        document.body.appendChild(s);
+      }
+      load('auth.js', function () {
+        CashbookAuth.start(function () {
+          load('history.js');
+          load('store.js', function () {
+            CashbookStore.init().then(function () {
+              document.documentElement.classList.remove('locked');
+              load('app.js');
+            }, function (err) {
+              console.error(err);
+              CashbookAuth.message('데이터를 불러오지 못했습니다. 서버가 켜져 있는지 확인해 주세요.');
+            });
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

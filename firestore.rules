@@ -1,0 +1,9 @@
+rules_version = '2';
+// 가계부 데이터는 서버 코드(functions/main.py)만 읽고 쓴다. 브라우저나 앱에서 Firestore 로 직접 오는 요청은 모두 막는다.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

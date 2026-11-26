@@ -1,0 +1,16 @@
+# 가계부 데이터와 인증 키 (절대 올리지 않는다)
+data/
+functions/.secret.local
+*.local
+
+# 내려받거나 만들어지는 것
+functions/venv/
+public/
+__pycache__/
+*.pyc
+*-debug.log
+.firebase/
+
+# 이 컴퓨터에서만 쓰는 설정
+.claude/
+.DS_Store

@@ -1,0 +1,2106 @@
+(() => {
+  'use strict';
+
+  // ---------- 유틸 ----------
+  const WD = ['일', '월', '화', '수', '목', '금', '토'];
+  // 카테고리 이모지 고르기 목록 (묶음 이름, 이모지들). 여기 없는 것은 입력 칸에 직접 넣으면 된다.
+  const EMOJI_GROUPS = [
+    ['먹을 것', '🍚 🍜 🍱 🍞 🥩 🍗 🍕 🍔 🍣 🥗 🍎 🍰 🍪 ☕ 🧋 🥤 🍺 🍷 🍶 🏪 🛒 🛍️'],
+    ['집 · 생활', '🏠 🏢 🔑 🛋️ 🛏️ 🚿 🧻 🧴 🧼 🧹 🧺 🪴 💡 🔥 💧 📱 💻 📺 🌐 📶 🔧 🔨 📦 📮'],
+    ['교통 · 차', '🚌 🚇 🚕 🚗 🛵 🚲 🚄 ✈️ 🚢 ⛽ 🅿️ 🛣️ 🔋'],
+    ['건강 · 운동', '🏥 💊 🦷 👓 💉 🩺 🧘 💪 🏃 ⚽ 🏊 ⛳ 🎾 🏋️'],
+    ['옷 · 꾸밈', '👕 👖 👗 👟 👜 🧢 💄 💍 ⌚ ✂️ 💇 💅 🧖'],
+    ['여가 · 여행', '🎬 🎮 🎵 🎤 📚 🎨 📷 🎫 🎡 🏕️ 🏖️ ⛰️ 🧳 🏨 🗺️ 🎣 🎳'],
+    ['가족 · 사람', '👶 🧒 🍼 🧸 🎒 🎓 ✏️ 🏫 👨‍👩‍👧 👵 👴 💑 🤝 🐶 🐱 🐾 🎁 💝 🎂 🎉 💐 🙏'],
+    ['돈', '💰 💵 💴 💳 🏦 🏧 🪙 💸 📈 📉 📊 💼 🧾 📝 🛡️ 🏛️ ⚖️ 🎰 🥕 📲 🔄 ↩️'],
+    ['기타', '🚬 ⭐ ❤️ 🔔 🎯 🏷️ 📌 ➕ ❓'],
+  ].map(([name, list]) => [name, list.split(' ')]);
+  const CHEV_L = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>';
+  const CHEV_R = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const pad = (n) => String(n).padStart(2, '0');
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const won = (n) => n.toLocaleString('ko-KR');
+  const esc = (s) =>
+    String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const toISO = (d) =>
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const fromISO = (s) => {
+    const [date, time] = s.split('T');
+    const [y, m, d] = date.split('-').map(Number);
+    const [h, mi] = time.split(':').map(Number);
+    return new Date(y, m - 1, d, h, mi);
+  };
+  const sameDay = (a, b) =>
+    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  const firstGrapheme = (s) => {
+    s = s.trim();
+    if (!s) return '';
+    if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+      const it = new Intl.Segmenter('ko', { granularity: 'grapheme' }).segment(s)[Symbol.iterator]();
+      return it.next().value.segment;
+    }
+    return Array.from(s)[0];
+  };
+
+  // ---------- 데이터 ----------
+  // cats:     [{ id, type: 'income'|'expense', emoji, name, subs: [{ id, name }] }]
+  // methods:  [{ id, name }]   지출 수단
+  // accounts: [{ id, name }]   수입 계좌
+  // entries:  [{ id, type, amount, memo (내역), payee (거래처), at: 'YYYY-MM-DDTHH:mm', catId, subId,
+  //              methodId, fixed (지출) | accountId (수입) }]
+  //
+  // 데이터는 서버에 있다 (store.js → server.py). 시작할 때 받아 온 것을 그대로 쓰고,
+  // 바꿀 때마다 직전과 달라진 점만 한 묶음으로 서버에 보낸다. 서버가 그 묶음을 변경 기록에 남긴다.
+  const Store = window.CashbookStore;
+  const H = window.CashbookHistory;
+  const db = Store.data;
+  let histSnapshot = H.clone(H.pickState(db)); // 마지막으로 보낸 시점의 데이터 사본 (다음 저장 때 이것과 비교한다)
+
+  // label은 무슨 일이었는지(예: '내역 추가'), extra는 되돌리기/다시 실행 표시({ undo: 번호 } 등).
+  function save(label, extra) {
+    const changes = H.diff(histSnapshot, db);
+    if (!changes.length) return;
+    histSnapshot = H.clone(H.pickState(db));
+    Store.commit({ label: label || '변경', ...extra, changes });
+  }
+
+  // 서버의 데이터로 통째로 바뀌었을 때 (다른 탭·기기에서 바뀜, 저장 충돌 등) 화면을 다시 맞춘다
+  Store.onReplace = () => {
+    histSnapshot = H.clone(H.pickState(db));
+    renderForm();
+    refresh();
+  };
+  Store.onNotice = (msg) => toast(msg);
+  if (Store.startNotice) setTimeout(() => toast(Store.startNotice), 400);
+
+  // ---------- 히스토리 (history.js) ----------
+  // 화면에서는 쓰지 않는다. 모든 생성·수정·삭제가 서버에 남아 있어 나중에 되돌리기·다시 실행·특정 시점 복원을 할 수 있다.
+  // 히스토리로 데이터를 옮긴 뒤 화면을 다시 맞춘다
+  function afterHistoryJump() {
+    resetForm();
+    refresh();
+  }
+  // 콘솔용: await cashbook.history.undo() 처럼 쓴다 (서버에서 기록을 받아 오므로 모두 await가 필요하다)
+  window.cashbook = {
+    history: {
+      list: () => Store.history(),
+      stacks: async () => H.stacks(await Store.history()),
+      replay: async (upTo) => H.replay(await Store.history(), upTo),
+      // 가장 최근 변경 한 묶음을 되돌린다. 되돌린 것도 기록으로 남는다.
+      async undo() {
+        const txs = await Store.history();
+        const { undo } = H.stacks(txs);
+        const seq = undo[undo.length - 1];
+        const tx = txs.find((t) => t.seq === seq);
+        if (!tx) return null;
+        H.apply(db, H.invert(tx.changes));
+        save(`되돌리기: ${tx.label}`, { undo: seq });
+        afterHistoryJump();
+        return seq;
+      },
+      // 방금 되돌린 묶음을 다시 실행한다
+      async redo() {
+        const txs = await Store.history();
+        const { redo } = H.stacks(txs);
+        const seq = redo[redo.length - 1];
+        const tx = txs.find((t) => t.seq === seq);
+        if (!tx) return null;
+        H.apply(db, tx.changes);
+        save(`다시 실행: ${tx.label}`, { redo: seq });
+        afterHistoryJump();
+        return seq;
+      },
+      // seq번 묶음까지만 적용된 상태로 되돌린다. 이것도 새 기록으로 남아 다시 되돌릴 수 있다.
+      async rollbackTo(seq) {
+        const txs = await Store.history();
+        if (!Number.isInteger(seq) || seq < 1 || !txs.some((t) => t.seq === seq)) return false;
+        const state = H.replay(txs, seq);
+        H.COLS.forEach((c) => { db[c] = state[c]; });
+        save(`${seq}번 기록 시점으로 롤백`);
+        afterHistoryJump();
+        return true;
+      },
+    },
+  };
+  const now = new Date();
+
+  // 입력 폼 상태 (금액·메모·고정지출은 DOM 값이 원본)
+  const f = { id: null, type: 'expense', dt: new Date(), catId: null, subId: null, payId: null };
+  // 새 내역용 날짜/시간. 처음엔 페이지를 연 시각이고, 수정하러 갔다 와도 유지된다.
+  let draftDt = f.dt;
+  // 칩 편집 UI 상태
+  const ui = { edit: { cat: false, sub: false, pay: false }, editor: null, err: { cat: false, sub: false, pay: false } };
+  // 달력이 보여주는 달 / 내역이 보여주는 달
+  let calY = now.getFullYear();
+  let calM = now.getMonth();
+  let viewY = now.getFullYear();
+  let viewM = now.getMonth();
+  let filter = 'all';
+  let query = ''; // 내역 검색어
+
+  const el = {
+    form: $('#entryForm'),
+    amount: $('#amount'),
+    amountErr: $('#amountErr'),
+    payeeErr: $('#payeeErr'),
+    memoErr: $('#memoErr'),
+    payee: $('#payee'),
+    hh: $('#hh'),
+    mm: $('#mm'),
+    memo: $('#memo'),
+    fixed: $('#fixed'),
+    groups: $('#groups'),
+    list: $('#list'),
+  };
+
+  // ---------- 날짜 · 시간 ----------
+  function setDt(d) {
+    f.dt = d;
+    if (!f.id) draftDt = d;
+    calY = d.getFullYear();
+    calM = d.getMonth();
+    renderDt();
+  }
+
+  function renderDt() {
+    const d = f.dt;
+    $('#dateLabel').textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 (${WD[d.getDay()]})`;
+    renderCal();
+    if (document.activeElement !== el.hh) el.hh.value = pad(d.getHours());
+    if (document.activeElement !== el.mm) el.mm.value = pad(d.getMinutes());
+  }
+
+  function renderCal() {
+    const startWd = new Date(calY, calM, 1).getDay();
+    const days = new Date(calY, calM + 1, 0).getDate();
+    const today = new Date();
+    let h =
+      `<div class="cal-head">` +
+      `<button type="button" class="icon-btn sm" data-nav="-1" aria-label="이전 달">${CHEV_L}</button>` +
+      `<span>${calY}년 ${calM + 1}월</span>` +
+      `<button type="button" class="icon-btn sm" data-nav="1" aria-label="다음 달">${CHEV_R}</button>` +
+      `</div><div class="cal-grid">`;
+    h += WD.map((w, i) => `<span class="cal-wd ${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${w}</span>`).join('');
+    h += '<span></span>'.repeat(startWd);
+    for (let day = 1; day <= days; day++) {
+      const dt = new Date(calY, calM, day);
+      const on = sameDay(dt, f.dt);
+      const cls = [
+        'cal-day',
+        on ? 'on' : '',
+        sameDay(dt, today) ? 'today' : '',
+        dt.getDay() === 0 ? 'sun' : dt.getDay() === 6 ? 'sat' : '',
+      ].join(' ');
+      h += `<button type="button" class="${cls}" data-day="${day}" aria-label="${calM + 1}월 ${day}일" aria-pressed="${on}">${day}</button>`;
+    }
+    $('#cal').innerHTML = h + '</div>';
+  }
+
+  $('#cal').addEventListener('click', (e) => {
+    const nav = e.target.closest('[data-nav]');
+    if (nav) {
+      const d = new Date(calY, calM + Number(nav.dataset.nav), 1);
+      calY = d.getFullYear();
+      calM = d.getMonth();
+      renderCal();
+      return;
+    }
+    const day = e.target.closest('[data-day]');
+    if (day) setDt(new Date(calY, calM, Number(day.dataset.day), f.dt.getHours(), f.dt.getMinutes()));
+  });
+
+  // 시/분 입력: 숫자만 치면 자동으로 다음 칸으로, ↑↓·휠로 1씩 조절
+  function bindTime(input, max, next) {
+    const get = () => (input === el.hh ? f.dt.getHours() : f.dt.getMinutes());
+    const apply = (n) => {
+      const d = new Date(f.dt);
+      if (input === el.hh) d.setHours(n);
+      else d.setMinutes(n);
+      setDt(d);
+    };
+    const step = (delta) => {
+      const n = (get() + delta + max + 1) % (max + 1);
+      apply(n);
+      input.value = pad(n);
+      input.select();
+    };
+
+    input.addEventListener('focus', () => input.select());
+    input.addEventListener('blur', () => { input.value = pad(get()); });
+    input.addEventListener('input', () => {
+      const v = input.value.replace(/\D/g, '').slice(0, 2);
+      input.value = v;
+      if (!v) return;
+      const n = Math.min(parseInt(v, 10), max);
+      apply(n);
+      if (v.length === 2 || n * 10 > max) {
+        input.value = pad(n);
+        if (next) next.focus();
+      }
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowUp') { e.preventDefault(); step(1); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); step(-1); }
+      else if (e.key === ':' && next) { e.preventDefault(); next.focus(); }
+    });
+    input.addEventListener('wheel', (e) => {
+      if (document.activeElement !== input) return;
+      e.preventDefault();
+      step(e.deltaY < 0 ? 1 : -1);
+    }, { passive: false });
+  }
+  bindTime(el.hh, 23, el.mm);
+  bindTime(el.mm, 59, null);
+
+  // ---------- 금액 ----------
+  el.amount.addEventListener('input', () => {
+    const a = el.amount;
+    const digitsBefore = a.value.slice(0, a.selectionStart).replace(/\D/g, '').length;
+    const digits = a.value.replace(/\D/g, '').slice(0, 13);
+    a.value = digits ? Number(digits).toLocaleString('ko-KR') : '';
+    let pos = 0;
+    for (let seen = 0; seen < digitsBefore && pos < a.value.length; pos++) {
+      if (/\d/.test(a.value[pos])) seen++;
+    }
+    a.setSelectionRange(pos, pos);
+    setFieldErr(el.amountErr, false);
+  });
+  el.payee.addEventListener('input', () => setFieldErr(el.payeeErr, false));
+  el.memo.addEventListener('input', () => setFieldErr(el.memoErr, false));
+
+  // ---------- 필수값 에러 표시 ----------
+  function setFieldErr(errEl, on) {
+    errEl.hidden = !on;
+    errEl.closest('.card').classList.toggle('invalid', on);
+  }
+  function clearErrors() {
+    setFieldErr(el.amountErr, false);
+    setFieldErr(el.payeeErr, false);
+    setFieldErr(el.memoErr, false);
+    ui.err = { cat: false, sub: false, pay: false };
+  }
+
+  // ---------- 자동완성 (내역 · 거래처) ----------
+  // 한글은 조합 중인 글자("스타"를 치는 도중의 "슽")도 맞도록 자모로 풀어서 비교한다.
+  const CHO = [...'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ'];
+  const JUNG = ['ㅏ', 'ㅐ', 'ㅑ', 'ㅒ', 'ㅓ', 'ㅔ', 'ㅕ', 'ㅖ', 'ㅗ', 'ㅗㅏ', 'ㅗㅐ', 'ㅗㅣ', 'ㅛ', 'ㅜ', 'ㅜㅓ', 'ㅜㅔ', 'ㅜㅣ', 'ㅠ', 'ㅡ', 'ㅡㅣ', 'ㅣ'];
+  const JONG = ['', 'ㄱ', 'ㄲ', 'ㄱㅅ', 'ㄴ', 'ㄴㅈ', 'ㄴㅎ', 'ㄷ', 'ㄹ', 'ㄹㄱ', 'ㄹㅁ', 'ㄹㅂ', 'ㄹㅅ', 'ㄹㅌ', 'ㄹㅍ', 'ㄹㅎ', 'ㅁ', 'ㅂ', 'ㅂㅅ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
+  const COMPOUND = {
+    ㄳ: 'ㄱㅅ', ㄵ: 'ㄴㅈ', ㄶ: 'ㄴㅎ', ㄺ: 'ㄹㄱ', ㄻ: 'ㄹㅁ', ㄼ: 'ㄹㅂ', ㄽ: 'ㄹㅅ', ㄾ: 'ㄹㅌ', ㄿ: 'ㄹㅍ', ㅀ: 'ㄹㅎ', ㅄ: 'ㅂㅅ',
+    ㅘ: 'ㅗㅏ', ㅙ: 'ㅗㅐ', ㅚ: 'ㅗㅣ', ㅝ: 'ㅜㅓ', ㅞ: 'ㅜㅔ', ㅟ: 'ㅜㅣ', ㅢ: 'ㅡㅣ',
+  };
+  const syllable = (ch) => {
+    const c = ch.charCodeAt(0) - 0xac00;
+    return c >= 0 && c <= 11171 ? c : -1;
+  };
+  function toJamo(str) {
+    let out = '';
+    for (const ch of str.toLowerCase()) {
+      const c = syllable(ch);
+      out += c < 0 ? COMPOUND[ch] || ch : CHO[Math.floor(c / 588)] + JUNG[Math.floor((c % 588) / 28)] + JONG[c % 28];
+    }
+    return out;
+  }
+  function toCho(str) {
+    let out = '';
+    for (const ch of str.toLowerCase()) {
+      const c = syllable(ch);
+      out += c < 0 ? ch : CHO[Math.floor(c / 588)];
+    }
+    return out;
+  }
+
+  // 지금 종류(수입/지출)에서 써 본 값 중 입력과 맞는 것. 앞에서부터 맞는 것 먼저, 그다음 최근 순.
+  function suggestValues(field, query) {
+    const q = query.trim();
+    if (!q) return [];
+    const choOnly = /^[ㄱ-ㅎ]+$/.test(q); // "ㅅㅌㅂㅅ"처럼 초성만 친 경우
+    const needle = choOnly ? q : toJamo(q);
+    const latest = new Map();
+    for (const e of db.entries) {
+      const v = e[field];
+      if (e.type !== f.type || !v) continue;
+      if (!latest.has(v) || latest.get(v) < e.at) latest.set(v, e.at);
+    }
+    const hits = [];
+    for (const [v, at] of latest) {
+      if (v === q) continue;
+      const i = (choOnly ? toCho(v) : toJamo(v)).indexOf(needle);
+      if (i >= 0) hits.push({ v, at, rank: i === 0 ? 0 : 1 });
+    }
+    hits.sort((x, y) => x.rank - y.rank || (x.at < y.at ? 1 : x.at > y.at ? -1 : 0));
+    return hits.slice(0, 8).map((x) => x.v);
+  }
+
+  const suggestClosers = [];
+  const closeSuggests = () => suggestClosers.forEach((close) => close());
+
+  function attachSuggest(input, field, errEl, onChoose) {
+    const box = document.createElement('ul');
+    box.className = 'suggest';
+    box.id = `${input.id}Suggest`;
+    box.setAttribute('role', 'listbox');
+    box.hidden = true;
+    input.closest('.card').appendChild(box);
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-controls', box.id);
+    input.setAttribute('aria-expanded', 'false');
+
+    let items = [];
+    let active = -1;
+    const paint = () => {
+      box.innerHTML = items
+        .map((v, i) => `<li role="option" id="${box.id}-${i}" data-i="${i}" class="${i === active ? 'on' : ''}" aria-selected="${i === active}">${esc(v)}</li>`)
+        .join('');
+      box.hidden = !items.length;
+      input.setAttribute('aria-expanded', String(items.length > 0));
+      if (active >= 0) {
+        input.setAttribute('aria-activedescendant', `${box.id}-${active}`);
+        box.children[active].scrollIntoView({ block: 'nearest' });
+      } else {
+        input.removeAttribute('aria-activedescendant');
+      }
+    };
+    const close = () => {
+      items = [];
+      active = -1;
+      paint();
+    };
+    const choose = (i) => {
+      input.value = items[i];
+      setFieldErr(errEl, false);
+      close();
+      if (onChoose) onChoose(input.value);
+    };
+    suggestClosers.push(close);
+
+    input.addEventListener('input', () => {
+      items = suggestValues(field, input.value);
+      active = -1;
+      paint();
+    });
+    input.addEventListener('blur', close);
+    input.addEventListener('keydown', (e) => {
+      if (e.isComposing || !items.length) return; // 한글 조합 중 키는 건드리지 않는다
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const n = items.length;
+        active = e.key === 'ArrowDown' ? (active + 1) % n : active <= 0 ? n - 1 : active - 1;
+        paint();
+      } else if (e.key === 'Enter' && active >= 0) {
+        e.preventDefault(); // 고른 값만 넣고, 저장은 하지 않는다
+        choose(active);
+      } else if (e.key === 'Escape') {
+        close();
+      }
+    });
+    // mousedown에서 막아야 입력칸 포커스가 유지된다
+    box.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      const li = e.target.closest('li');
+      if (li) choose(Number(li.dataset.i));
+    });
+  }
+  attachSuggest(el.memo, 'memo', el.memoErr);
+  attachSuggest(el.payee, 'payee', el.payeeErr, applyPayeeDefaults);
+
+  // 거래처를 목록에서 고르면, 그 거래처의 가장 최근 내역대로 카테고리 · 수단(계좌) · 고정지출을 채운다
+  function applyPayeeDefaults(payee) {
+    let last = null;
+    for (const e of db.entries) {
+      if (e.type !== f.type || e.payee !== payee || e.id === f.id) continue;
+      if (!last || e.at >= last.at) last = e;
+    }
+    if (!last) return;
+
+    // 그 사이 삭제된 카테고리·수단이면 지금 고른 값을 건드리지 않는다
+    const cat = db.cats.find((c) => c.id === last.catId && c.type === f.type);
+    if (cat) {
+      f.catId = cat.id;
+      f.subId = cat.subs.some((x) => x.id === last.subId) ? last.subId : null;
+      ui.err.cat = false;
+      if (f.subId) ui.err.sub = false;
+    }
+    const payId = f.type === 'expense' ? last.methodId : last.accountId;
+    if (payList().some((x) => x.id === payId)) {
+      f.payId = payId;
+      ui.err.pay = false;
+    }
+    if (f.type === 'expense') el.fixed.checked = !!last.fixed;
+    ui.editor = null;
+    renderGroups();
+  }
+
+  // ---------- 카테고리 대/소 · 수단 · 계좌 ----------
+  const payKey = () => (f.type === 'expense' ? 'methodId' : 'accountId');
+  const payList = () => (f.type === 'expense' ? db.methods : db.accounts);
+  const curCat = () => db.cats.find((c) => c.id === f.catId && c.type === f.type);
+
+  // 히스토리 설명에 쓰는 이름
+  const kindLabel = (kind) => (kind === 'cat' ? '카테고리 대' : kind === 'sub' ? '카테고리 소' : f.type === 'expense' ? '수단' : '계좌');
+
+  function groupItems(kind) {
+    if (kind === 'cat') return db.cats.filter((c) => c.type === f.type);
+    if (kind === 'sub') return curCat() ? curCat().subs : [];
+    return payList();
+  }
+
+  function renderGroups() {
+    const cat = curCat();
+    const defs = [{ kind: 'cat', label: '카테고리 대', sel: f.catId }];
+    if (cat) defs.push({ kind: 'sub', label: `카테고리 소${f.type === 'income' ? ' (선택)' : ''} · ${cat.emoji} ${cat.name}`, sel: f.subId });
+    defs.push({ kind: 'pay', label: f.type === 'expense' ? '수단' : '계좌', sel: f.payId });
+
+    const blocks = defs
+      .map(({ kind, label, sel }) => {
+        const items = groupItems(kind);
+        const editing = ui.edit[kind];
+        const ed = ui.editor && ui.editor.kind === kind ? ui.editor : null;
+        const chips = items
+          .map((it) => {
+            const cls = [
+              'chip',
+              !editing && it.id === sel ? 'on' : '',
+              editing ? 'editing' : '',
+              ed && ed.id === it.id ? 'target' : '',
+            ].join(' ');
+            const text = kind === 'cat' ? `${esc(it.emoji)} ${esc(it.name)}` : esc(it.name);
+            return `<button type="button" class="${cls}" data-id="${it.id}" ${editing ? 'draggable="true"' : ''} aria-pressed="${!editing && it.id === sel}">${text}</button>`;
+          })
+          .join('');
+        return (
+          `<div class="group" data-kind="${kind}">` +
+          `<div class="field-head"><span class="label ${kind === 'pay' ? 'k-pay' : 'k-cat'}">${esc(label)}</span>` +
+          `<button type="button" class="link-btn ${editing ? 'on' : ''}" data-act="toggle-edit">${editing ? '완료' : '편집'}</button>` +
+          `</div>` +
+          `<div class="chips">${chips}` +
+          (editing ? `<button type="button" class="chip add" data-act="add">+ 추가</button>` : '') +
+          (!editing && !items.length ? `<span class="hint">아직 없어요. 편집을 눌러 추가하세요.</span>` : '') +
+          `</div>` +
+          (ui.err[kind]
+            ? `<p class="error">${kind === 'cat' ? '카테고리 대를' : kind === 'sub' ? '카테고리 소를' : f.type === 'expense' ? '수단을' : '계좌를'} 선택하세요</p>`
+            : '') +
+          (editing && items.length > 1 && !ed ? `<p class="hint">눌러서 수정 · 끌어서 순서 변경</p>` : '') +
+          (ed ? editorHtml(kind, ed) : '') +
+          `</div>`
+        );
+      });
+    const payBlock = blocks.pop();
+    el.groups.innerHTML =
+      `<div class="card ${ui.err.cat || (ui.err.sub && cat) ? 'invalid' : ''}">${blocks.join('')}</div>` +
+      `<div class="card ${ui.err.pay ? 'invalid' : ''}">${payBlock}</div>`;
+  }
+
+  function editorHtml(kind, ed) {
+    const items = groupItems(kind);
+    const item = ed.id ? items.find((it) => it.id === ed.id) : null;
+    const idx = items.indexOf(item);
+    const isCat = kind === 'cat';
+    return (
+      `<div class="editor"><div class="editor-row">` +
+      (isCat
+        ? `<input class="text-in emoji-in" value="${item ? esc(item.emoji) : ''}" placeholder="🙂" aria-label="이모지">`
+        : '') +
+      `<input class="text-in name-in" value="${item ? esc(item.name) : ''}" placeholder="이름" maxlength="20" aria-label="이름">` +
+      `<button type="button" class="btn small primary" data-act="ed-save">${item ? '저장' : '추가'}</button>` +
+      (item ? `<button type="button" class="btn small danger" data-act="ed-del">삭제</button>` : '') +
+      `<button type="button" class="btn small" data-act="ed-cancel">취소</button>` +
+      `</div>` +
+      (item && items.length > 1
+        ? `<div class="editor-row order-row"><span class="hint">순서</span>` +
+          `<button type="button" class="btn small" data-act="ed-move" data-dir="-1" ${idx === 0 ? 'disabled' : ''}>◀ 앞으로</button>` +
+          `<button type="button" class="btn small" data-act="ed-move" data-dir="1" ${idx === items.length - 1 ? 'disabled' : ''}>뒤로 ▶</button>` +
+          `</div>`
+        : '') +
+      (isCat
+        ? `<div class="emoji-grid">${EMOJI_GROUPS.map(([name, list]) =>
+            `<span class="emoji-label">${name}</span>` +
+            list.map((m) => `<button type="button" data-emoji="${m}" aria-label="${m}">${m}</button>`).join('')).join('')}</div>`
+        : '') +
+      `</div>`
+    );
+  }
+
+  function openEditor(kind, id) {
+    ui.editor = { kind, id };
+    renderGroups();
+    const name = $(`[data-kind="${kind}"] .name-in`, el.groups);
+    name.focus();
+    name.select();
+  }
+
+  function saveEditor() {
+    const { kind, id } = ui.editor;
+    const box = $(`[data-kind="${kind}"] .editor`, el.groups);
+    const nameIn = $('.name-in', box);
+    const emojiIn = $('.emoji-in', box);
+    const name = nameIn.value.trim();
+    const emoji = emojiIn ? firstGrapheme(emojiIn.value) : '';
+
+    if (emojiIn) emojiIn.classList.toggle('invalid', !emoji);
+    nameIn.classList.toggle('invalid', !name);
+    if (emojiIn && !emoji) return emojiIn.focus();
+    if (!name) return nameIn.focus();
+
+    const items = groupItems(kind);
+    if (id) {
+      const it = items.find((x) => x.id === id);
+      it.name = name;
+      if (kind === 'cat') it.emoji = emoji;
+    } else {
+      const it = { id: uid(), name };
+      if (kind === 'cat') Object.assign(it, { type: f.type, emoji, subs: [] });
+      // groupItems('cat')은 필터된 복사본이라 원본에 직접 넣는다
+      (kind === 'cat' ? db.cats : items).push(it);
+      // 새로 만든 항목은 바로 선택
+      if (kind === 'cat') { f.catId = it.id; f.subId = null; }
+      else if (kind === 'sub') f.subId = it.id;
+      else f.payId = it.id;
+      ui.err[kind] = false;
+      if (kind === 'cat') ui.err.sub = false;
+    }
+    ui.editor = null;
+    save(`${kindLabel(kind)} ${id ? '수정' : '추가'}`);
+    renderGroups();
+    renderLedger();
+  }
+
+  // id 항목을 targetId 항목의 앞(after=false) 또는 뒤(after=true)로 옮긴다
+  function moveItem(kind, id, targetId, after) {
+    const arr = kind === 'cat' ? db.cats : kind === 'sub' ? curCat().subs : payList();
+    const from = arr.findIndex((x) => x.id === id);
+    if (from < 0 || id === targetId) return;
+    const [item] = arr.splice(from, 1);
+    const to = arr.findIndex((x) => x.id === targetId);
+    if (to < 0) { arr.splice(from, 0, item); return; }
+    arr.splice(to + (after ? 1 : 0), 0, item);
+    save(`${kindLabel(kind)} 순서 변경`);
+  }
+
+  function moveEditorItem(dir) {
+    const { kind, id } = ui.editor;
+    const items = groupItems(kind);
+    const neighbor = items[items.findIndex((x) => x.id === id) + dir];
+    if (!neighbor) return;
+    // 편집기에 치던 값은 다시 그려도 남겨 둔다
+    const box = $(`[data-kind="${kind}"] .editor`, el.groups);
+    const typed = { name: $('.name-in', box).value, emoji: $('.emoji-in', box) ? $('.emoji-in', box).value : null };
+    moveItem(kind, id, neighbor.id, dir > 0);
+    renderGroups();
+    const next = $(`[data-kind="${kind}"] .editor`, el.groups);
+    $('.name-in', next).value = typed.name;
+    if (typed.emoji !== null) $('.emoji-in', next).value = typed.emoji;
+    const btn = $(`[data-act="ed-move"][data-dir="${dir}"]:not(:disabled)`, next) || $('[data-act="ed-move"]:not(:disabled)', next);
+    if (btn) btn.focus();
+  }
+
+  function deleteEditorItem() {
+    const { kind, id } = ui.editor;
+    const key = kind === 'cat' ? 'catId' : kind === 'sub' ? 'subId' : payKey();
+    const used = db.entries.filter((e) => e[key] === id).length;
+    const what = kind === 'cat' ? '카테고리(하위 카테고리 포함)' : kind === 'sub' ? '카테고리' : f.type === 'expense' ? '수단' : '계좌';
+    const msg = used
+      ? `이 ${what}를 삭제할까요?\n사용 중인 내역 ${used}건은 해당 항목이 비워집니다.`
+      : `이 ${what}를 삭제할까요?`;
+    if (!confirm(msg)) return;
+
+    if (kind === 'cat') {
+      db.cats = db.cats.filter((c) => c.id !== id);
+      db.entries.forEach((e) => { if (e.catId === id) { e.catId = null; e.subId = null; } });
+      if (f.catId === id) { f.catId = null; f.subId = null; }
+    } else if (kind === 'sub') {
+      const cat = curCat();
+      cat.subs = cat.subs.filter((s) => s.id !== id);
+      db.entries.forEach((e) => { if (e.subId === id) e.subId = null; });
+      if (f.subId === id) f.subId = null;
+    } else {
+      const listKey = f.type === 'expense' ? 'methods' : 'accounts';
+      db[listKey] = db[listKey].filter((p) => p.id !== id);
+      db.entries.forEach((e) => { if (e[key] === id) e[key] = null; });
+      if (f.payId === id) f.payId = null;
+    }
+    ui.editor = null;
+    save(`${kindLabel(kind)} 삭제`);
+    renderGroups();
+    renderLedger();
+  }
+
+  el.groups.addEventListener('click', (e) => {
+    const group = e.target.closest('[data-kind]');
+    if (!group) return;
+    const kind = group.dataset.kind;
+
+    const emojiBtn = e.target.closest('[data-emoji]');
+    if (emojiBtn) {
+      $('.emoji-in', group).value = emojiBtn.dataset.emoji;
+      $('.emoji-in', group).classList.remove('invalid');
+      $('.name-in', group).focus();
+      return;
+    }
+
+    const act = e.target.closest('[data-act]');
+    if (act) {
+      switch (act.dataset.act) {
+        case 'add': return openEditor(kind, null);
+        case 'toggle-edit':
+          ui.edit[kind] = !ui.edit[kind];
+          ui.editor = null;
+          return renderGroups();
+        case 'ed-save': return saveEditor();
+        case 'ed-del': return deleteEditorItem();
+        case 'ed-move': return moveEditorItem(Number(act.dataset.dir));
+        case 'ed-cancel':
+          ui.editor = null;
+          return renderGroups();
+      }
+    }
+
+    const chip = e.target.closest('.chip[data-id]');
+    if (!chip) return;
+    const id = chip.dataset.id;
+    if (ui.edit[kind]) return openEditor(kind, id);
+
+    // 선택 / 다시 누르면 선택 해제
+    if (kind === 'cat') {
+      f.catId = f.catId === id ? null : id;
+      f.subId = null;
+      ui.edit.sub = false;
+      ui.err.sub = false;
+      if (f.catId) ui.err.cat = false;
+    } else if (kind === 'sub') {
+      f.subId = f.subId === id ? null : id;
+      if (f.subId) ui.err.sub = false;
+    } else {
+      f.payId = f.payId === id ? null : id;
+      if (f.payId) ui.err.pay = false;
+    }
+    ui.editor = null;
+    renderGroups();
+  });
+
+  let drag = null; // { kind, id }
+  const clearDropMarks = () =>
+    el.groups.querySelectorAll('.drop-before, .drop-after').forEach((c) => c.classList.remove('drop-before', 'drop-after'));
+  function dropTarget(e) {
+    if (!drag) return null;
+    const chip = e.target.closest('.chip[data-id]');
+    if (!chip || chip.dataset.id === drag.id || chip.closest('[data-kind]').dataset.kind !== drag.kind) return null;
+    const r = chip.getBoundingClientRect();
+    return { chip, after: e.clientX > r.left + r.width / 2 };
+  }
+  el.groups.addEventListener('dragstart', (e) => {
+    const chip = e.target.closest && e.target.closest('.chip[data-id]');
+    if (!chip) return;
+    drag = { kind: chip.closest('[data-kind]').dataset.kind, id: chip.dataset.id };
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', chip.dataset.id);
+    chip.classList.add('dragging');
+  });
+  el.groups.addEventListener('dragover', (e) => {
+    const t = dropTarget(e);
+    clearDropMarks();
+    if (!t) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    t.chip.classList.add(t.after ? 'drop-after' : 'drop-before');
+  });
+  el.groups.addEventListener('drop', (e) => {
+    const t = dropTarget(e);
+    if (!t) return;
+    e.preventDefault();
+    moveItem(drag.kind, drag.id, t.chip.dataset.id, t.after);
+    drag = null;
+    ui.editor = null;
+    renderGroups();
+  });
+  el.groups.addEventListener('dragend', () => {
+    drag = null;
+    clearDropMarks();
+    el.groups.querySelectorAll('.dragging').forEach((c) => c.classList.remove('dragging'));
+  });
+
+  el.groups.addEventListener('keydown', (e) => {
+    if (!ui.editor || !e.target.closest('.editor')) return;
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT') {
+      if (e.isComposing) return; // 한글 조합 중 Enter는 무시
+      e.preventDefault();
+      saveEditor();
+    } else if (e.key === 'Escape') {
+      ui.editor = null;
+      renderGroups();
+    }
+  });
+
+  // ---------- 입력 폼 ----------
+  function renderForm() {
+    const editing = !!f.id;
+    $('#panelTitle').textContent = editing ? `${f.type === 'expense' ? '지출' : '수입'} 내역 수정` : '새 내역';
+    $('#panel').classList.toggle('editing', editing);
+    document.querySelectorAll('#typeSeg button').forEach((b) => {
+      const on = b.dataset.type === f.type;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on);
+    });
+    $('#fixedRow').hidden = f.type !== 'expense';
+    $('#saveBtn').textContent = editing ? '수정 저장' : '저장';
+    // 이미 등록된 내역은 지출/수입을 바꿀 수 없다. 그 자리에 삭제·취소가 온다.
+    $('#typeSeg').hidden = editing;
+    $('#editActions').hidden = !editing;
+    el.payee.placeholder = f.type === 'expense' ? '예: 스타벅스' : '예: 회사';
+    closeSuggests();
+    renderGroups();
+    renderDt();
+  }
+
+  function resetForm() {
+    f.id = null;
+    f.catId = f.subId = f.payId = null;
+    f.dt = draftDt; // 새 내역은 마지막으로 고른 날짜/시간을 그대로 이어간다
+    calY = f.dt.getFullYear();
+    calM = f.dt.getMonth();
+    el.amount.value = '';
+    el.payee.value = '';
+    el.memo.value = '';
+    el.fixed.checked = false;
+    clearErrors();
+    ui.editor = null;
+    ui.edit = { cat: false, sub: false, pay: false };
+    renderForm();
+  }
+
+  function startEdit(id) {
+    const e = db.entries.find((x) => x.id === id);
+    if (!e) return;
+    f.id = e.id;
+    f.type = e.type;
+    f.dt = fromISO(e.at);
+    f.catId = e.catId || null;
+    f.subId = e.subId || null;
+    f.payId = (e.type === 'expense' ? e.methodId : e.accountId) || null;
+    calY = f.dt.getFullYear();
+    calM = f.dt.getMonth();
+    el.amount.value = won(e.amount);
+    el.payee.value = e.payee || '';
+    el.memo.value = e.memo || '';
+    el.fixed.checked = !!e.fixed;
+    clearErrors();
+    ui.editor = null;
+    ui.edit = { cat: false, sub: false, pay: false };
+    renderForm();
+    renderLedger();
+    el.amount.focus();
+  }
+
+  $('#typeSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-type]');
+    if (!b || b.dataset.type === f.type) return;
+    f.type = b.dataset.type;
+    f.catId = f.subId = f.payId = null; // 카테고리·수단/계좌는 수입/지출별로 따로
+    ui.err = { cat: false, sub: false, pay: false };
+    ui.editor = null;
+    ui.edit = { cat: false, sub: false, pay: false };
+    renderForm();
+  });
+
+  // Enter로 낸 저장인지 구분한다 (버튼 클릭과 동작이 다르다)
+  let enterDown = false;
+  el.form.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
+    enterDown = true;
+    setTimeout(() => { enterDown = false; }, 0);
+  });
+
+  el.form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const byEnter = enterDown;
+    enterDown = false;
+    const amount = parseInt(el.amount.value.replace(/\D/g, ''), 10);
+    // 금액 · 내역 · 거래처 · 카테고리 대/소 · 수단(수입은 계좌)은 필수. 단, 수입의 카테고리 소는 비워도 된다.
+    const bad = {
+      amount: !amount,
+      memo: !el.memo.value.trim(),
+      payee: !el.payee.value.trim(),
+      cat: !curCat(),
+      sub: f.type === 'expense' && !!curCat() && !curCat().subs.some((x) => x.id === f.subId), // 수입은 소가 선택 사항
+      pay: !payList().some((p) => p.id === f.payId),
+    };
+    setFieldErr(el.amountErr, bad.amount);
+    setFieldErr(el.payeeErr, bad.payee);
+    setFieldErr(el.memoErr, bad.memo);
+    ui.err = { cat: bad.cat, sub: bad.sub, pay: bad.pay };
+    if (bad.amount || bad.memo || bad.payee || bad.cat || bad.sub || bad.pay) {
+      renderGroups();
+      if (bad.amount) el.amount.focus();
+      else if (bad.memo) el.memo.focus();
+      else if (bad.payee) el.payee.focus();
+      else {
+        const g = $(`[data-kind="${bad.cat ? 'cat' : bad.sub ? 'sub' : 'pay'}"]`, el.groups);
+        ($('.chip[data-id]', g) || $('[data-act="toggle-edit"]', g)).focus();
+        g.scrollIntoView({ block: 'nearest' });
+      }
+      return;
+    }
+    const entry = {
+      id: f.id || uid(),
+      type: f.type,
+      amount,
+      payee: el.payee.value.trim(),
+      at: toISO(f.dt),
+      catId: curCat() ? f.catId : null,
+      subId: curCat() ? f.subId : null,
+      memo: el.memo.value.trim(),
+    };
+    if (f.type === 'expense') {
+      entry.methodId = f.payId;
+      entry.fixed = el.fixed.checked;
+    } else {
+      entry.accountId = f.payId;
+    }
+
+    const idx = db.entries.findIndex((x) => x.id === entry.id);
+    if (idx >= 0) db.entries[idx] = entry;
+    else db.entries.push(entry);
+    save(idx >= 0 ? '내역 수정' : '내역 추가');
+
+    viewY = f.dt.getFullYear();
+    viewM = f.dt.getMonth();
+    toast(idx >= 0 ? '수정했어요' : '저장했어요');
+    // 수정 중에 Enter로 저장했으면 폼을 닫지 않고 그 내역에 그대로 머문다
+    if (idx >= 0 && byEnter) {
+      closeSuggests();
+      renderLedger(entry.id);
+      return;
+    }
+    resetForm();
+    renderLedger(entry.id);
+    el.amount.focus();
+  });
+
+  $('#cancelBtn').addEventListener('click', () => {
+    resetForm();
+    renderLedger();
+  });
+
+  $('#deleteBtn').addEventListener('click', () => {
+    if (!f.id || !confirm('이 내역을 삭제할까요?')) return;
+    db.entries = db.entries.filter((x) => x.id !== f.id);
+    save('내역 삭제');
+    toast('삭제했어요');
+    resetForm();
+    renderLedger();
+  });
+
+  // ---------- 월별 내역 ----------
+  function renderLedger(flashId) {
+    const catById = new Map(db.cats.map((c) => [c.id, c]));
+    const nameOf = (list, id) => (list.find((x) => x.id === id) || {}).name;
+    const payOf = (e) => (e.type === 'expense' ? nameOf(db.methods, e.methodId) : nameOf(db.accounts, e.accountId));
+
+    // 검색어가 있으면 달과 상관없이 전체 기간에서 찾는다. 띄어 쓴 단어는 모두 들어 있어야 한다.
+    const terms = query.trim().split(/\s+/).filter(Boolean);
+    const searching = terms.length > 0;
+    const matches = (e) => {
+      const cat = catById.get(e.catId);
+      const sub = cat && cat.subs.find((x) => x.id === e.subId);
+      const text = [e.memo, e.payee, cat && cat.name, sub && sub.name, payOf(e), e.fixed ? '고정지출' : '']
+        .filter(Boolean)
+        .join('\n');
+      const jamo = toJamo(text);
+      return terms.every((t) => {
+        const digits = t.replace(/[,원]/g, '');
+        if (/^\d+$/.test(digits) && String(e.amount).includes(digits)) return true; // 금액
+        if (/^[ㄱ-ㅎ]+$/.test(t)) return toCho(text).includes(t); // 초성만
+        return jamo.includes(toJamo(t));
+      });
+    };
+
+    const ym = `${viewY}-${pad(viewM + 1)}`;
+    const month = searching ? db.entries.filter(matches) : db.entries.filter((e) => e.at.startsWith(ym));
+    $('.ledger').classList.toggle('searching', searching);
+    const total = (list, type) => list.reduce((s, e) => (e.type === type ? s + e.amount : s), 0);
+
+    // 최신이 위. 날짜·시간이 같으면 나중에 등록한 것(목록 뒤쪽)이 위로 온다.
+    const order = new Map(db.entries.map((e, i) => [e.id, i]));
+    const shown = month
+      .filter((e) => filter === 'all' || e.type === filter)
+      .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : order.get(b.id) - order.get(a.id)));
+    $('#monthLabel').textContent = searching ? `검색 결과 ${shown.length}건` : `${viewY}년 ${viewM + 1}월`;
+
+    if (!shown.length) {
+      el.list.innerHTML = searching
+        ? `<div class="empty"><strong>검색 결과가 없어요</strong>다른 단어로 찾아보세요.</div>`
+        : `<div class="empty"><strong>내역이 없어요</strong>수입·지출을 입력해 보세요.</div>`;
+      return;
+    }
+
+    const today = new Date();
+    const byDay = new Map();
+    shown.forEach((e) => {
+      const k = e.at.slice(0, 10);
+      if (!byDay.has(k)) byDay.set(k, []);
+      byDay.get(k).push(e);
+    });
+
+    let h = '';
+    for (const [k, list] of byDay) {
+      const d = fromISO(k + 'T00:00');
+      const wd = d.getDay();
+      const dInc = total(list, 'income');
+      const dExp = total(list, 'expense');
+      h +=
+        `<div class="day"><div class="day-head">` +
+        (searching ? `<span class="day-ym">${d.getFullYear()}년 ${d.getMonth() + 1}월</span>` : '') +
+        `<span class="day-num">${d.getDate()}</span>` +
+        `<span class="day-wd ${wd === 0 ? 'sun' : wd === 6 ? 'sat' : ''}">${WD[wd]}요일</span>` +
+        (sameDay(d, today) ? `<span class="day-today">오늘</span>` : '') +
+        `<span class="day-sum">` +
+        (dInc ? `<span class="income">+${won(dInc)}원</span>` : '') +
+        (dExp ? `<span>-${won(dExp)}원</span>` : '') +
+        `</span></div>`;
+
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i];
+        // 시각이 같은 내역이 이어지면 시간은 첫 줄에만 적는다 (상자나 선 없이, 같은 시각끼리 묶여 보이게)
+        const samePrev = i > 0 && list[i - 1].at === e.at;
+        const cat = catById.get(e.catId);
+        const sub = cat && cat.subs.find((s) => s.id === e.subId);
+        const pay = payOf(e);
+        // 제목은 내역. 아랫줄에 거래처 · 카테고리(대·소) · 수단/계좌 · 고정지출을 종류별 색 칩으로
+        const meta =
+          (e.payee ? `<span class="tag payee">${esc(e.payee)}</span>` : '') +
+          (cat ? `<span class="tag cat">${esc(cat.name)}${sub ? ` · ${esc(sub.name)}` : ''}</span>` : '') +
+          (pay ? `<span class="tag pay">${esc(pay)}</span>` : '') +
+          (e.fixed ? `<span class="tag fixed">고정지출</span>` : '');
+        const title = e.memo
+          ? `<span class="row-title">${esc(e.memo)}</span>`
+          : `<span class="row-title none">내역 없음</span>`;
+        const sign = e.type === 'income' ? '+' : '-';
+        h +=
+          `<button type="button" class="row ${e.id === f.id ? 'selected' : ''}" data-id="${e.id}">` +
+          `<span class="row-time">${samePrev ? '' : e.at.slice(11)}</span>` +
+          (cat
+            ? `<span class="row-emoji" aria-hidden="true">${esc(cat.emoji)}</span>`
+            : `<span class="row-emoji none" aria-hidden="true">${sign}</span>`) +
+          `<span class="row-main">` +
+          title +
+          (meta ? `<span class="row-meta">${meta}</span>` : '') +
+          `</span>` +
+          `<span class="row-amt ${e.type}">${sign}${won(e.amount)}원</span>` +
+          `</button>`;
+      }
+      h += `</div>`;
+    }
+    el.list.innerHTML = h;
+
+    if (flashId) {
+      const row = $(`.row[data-id="${flashId}"]`, el.list);
+      if (row) {
+        row.classList.add('flash');
+        row.scrollIntoView({ block: 'nearest' });
+      }
+    }
+  }
+
+  el.list.addEventListener('click', (e) => {
+    const row = e.target.closest('.row[data-id]');
+    if (row) startEdit(row.dataset.id);
+  });
+
+  // 검색
+  const searchEl = $('#search');
+  function setQuery(v) {
+    query = v;
+    if (searchEl.value !== v) searchEl.value = v;
+    $('#searchClear').hidden = !v;
+    renderLedger();
+  }
+  searchEl.addEventListener('input', () => setQuery(searchEl.value));
+  searchEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && query) setQuery('');
+  });
+  $('#searchClear').addEventListener('click', () => {
+    setQuery('');
+    searchEl.focus();
+  });
+
+  function moveMonth(delta) {
+    const d = new Date(viewY, viewM + delta, 1);
+    viewY = d.getFullYear();
+    viewM = d.getMonth();
+    refresh();
+  }
+  function goThisMonth() {
+    const t = new Date();
+    viewY = t.getFullYear();
+    viewM = t.getMonth();
+    refresh();
+  }
+  $('#monthPrev').addEventListener('click', () => moveMonth(-1));
+  $('#monthNext').addEventListener('click', () => moveMonth(1));
+  $('#monthToday').addEventListener('click', goThisMonth);
+  $('#statsPrev').addEventListener('click', () => moveMonth(-1));
+  $('#statsNext').addEventListener('click', () => moveMonth(1));
+  $('#statsToday').addEventListener('click', goThisMonth);
+
+  $('#filterTabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-filter]');
+    if (!b) return;
+    filter = b.dataset.filter;
+    document.querySelectorAll('#filterTabs button').forEach((x) => x.classList.toggle('on', x === b));
+    renderLedger();
+  });
+
+  // ---------- 통계 ----------
+  let statsType = 'expense'; // 카테고리별·수단별에서 볼 종류
+  const openCats = new Set(); // 펼쳐 둔 대분류
+  const statsTop = { payee: [], memo: [] }; // 지금 그려진 TOP 5의 이름들
+
+  const monthEntries = (y, m) => {
+    const ym = `${y}-${pad(m + 1)}`;
+    return db.entries.filter((e) => e.at.startsWith(ym));
+  };
+  const sumOf = (list, type) => list.reduce((acc, e) => (e.type === type ? acc + e.amount : acc), 0);
+  const signed = (n) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${won(Math.abs(n))}원`;
+  const pct = (part, whole) => (whole ? `${Math.round((part / whole) * 100)}%` : '');
+  // 축 눈금용 짧은 표기: 1,200,000 → 120만
+  const compactWon = (n) =>
+    n >= 1e8 ? `${+(n / 1e8).toFixed(1)}억` : n >= 1e4 ? `${won(Math.round(n / 1e4))}만` : won(n);
+
+  function renderStats() {
+    $('#statsLabel').textContent = `${viewY}년 ${viewM + 1}월`;
+    document.querySelectorAll('#statsType button').forEach((b) => {
+      const on = b.dataset.type === statsType;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on);
+    });
+    const typeName = statsType === 'expense' ? '지출' : '수입';
+
+    const cur = monthEntries(viewY, viewM);
+    const pd = new Date(viewY, viewM - 1, 1);
+    const prev = monthEntries(pd.getFullYear(), pd.getMonth());
+    const inc = sumOf(cur, 'income');
+    const exp = sumOf(cur, 'expense');
+    const fixed = cur.reduce((acc, e) => (e.type === 'expense' && e.fixed ? acc + e.amount : acc), 0);
+    const vsPrev = (now, before) => `지난달보다 ${signed(now - before)}`;
+    const tile = (k, v, sub, cls = '') =>
+      `<div class="sum-card kpi"><div class="k">${k}</div><div class="v ${cls}">${v}</div><div class="sub">${sub}</div></div>`;
+    $('#kpis').innerHTML =
+      tile('수입', `${inc ? '+' : ''}${won(inc)}원`, vsPrev(inc, sumOf(prev, 'income')), 'income') +
+      tile('지출', `${exp ? '-' : ''}${won(exp)}원`, vsPrev(exp, sumOf(prev, 'expense'))) +
+      tile('합계', signed(inc - exp).replace('+', ''), `수입 − 지출`) +
+      tile('고정지출', `${won(fixed)}원`, exp ? `지출의 ${pct(fixed, exp)}` : '지출 없음');
+
+    // --- 카테고리별 / 수단별 (고른 종류만)
+    const typed = cur.filter((e) => e.type === statsType);
+    const whole = sumOf(cur, statsType);
+    const catById = new Map(db.cats.map((c) => [c.id, c]));
+    $('#catTitle').textContent = `카테고리별 ${typeName}`;
+    $('#catTotal').textContent = whole ? `${won(whole)}원` : '';
+    $('#payTitle').textContent = `${statsType === 'expense' ? '수단' : '계좌'}별 ${typeName}`;
+
+    const empty = `<p class="stats-empty">이 달에는 ${typeName} 내역이 없어요.</p>`;
+    if (!typed.length) {
+      $('#catBars').innerHTML = empty;
+      $('#payBars').innerHTML = empty;
+    } else {
+      // 대분류 → 소분류 합계
+      const groups = new Map();
+      for (const e of typed) {
+        const cat = catById.get(e.catId);
+        const key = cat ? cat.id : '';
+        if (!groups.has(key)) groups.set(key, { cat, total: 0, subs: new Map() });
+        const g = groups.get(key);
+        g.total += e.amount;
+        const sub = cat && cat.subs.find((x) => x.id === e.subId);
+        const sk = sub ? sub.id : '';
+        g.subs.set(sk, { name: sub ? sub.name : '소분류 없음', total: (g.subs.get(sk) ? g.subs.get(sk).total : 0) + e.amount });
+      }
+      const sorted = [...groups.values()].sort((a, b) => b.total - a.total);
+      const max = sorted[0].total;
+      const DETAIL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>';
+      const cells = (total) =>
+        `<span class="bar-track"><span class="bar" style="width:${(total / max) * 100}%"></span></span>` +
+        `<span class="bar-val">${won(total)}원</span>` +
+        `<span class="bar-pct">${pct(total, whole)}</span>`;
+      $('#catBars').innerHTML = sorted
+        .map((g) => {
+          const hasSubs = g.cat && [...g.subs.keys()].some((k) => k !== '');
+          const open = hasSubs && openCats.has(g.cat.id);
+          const catKey = g.cat ? g.cat.id : '';
+          const name = g.cat ? esc(g.cat.name) : '미분류';
+          // 대분류 줄: 줄(이름)을 누르면 소분류가 펼쳐지고, 오른쪽 아이콘을 누르면 그 대분류 전체 내역이 뜬다.
+          // 소분류가 없으면 펼칠 것이 없으니 줄을 눌러도 내역이 뜬다.
+          const head =
+            `<div class="bar-row parent" data-cat="${catKey}" ${hasSubs ? `data-open="${open}"` : 'data-all="1"'}>` +
+            `<button type="button" class="bar-name" ${hasSubs ? `aria-expanded="${open}"` : ''}>` +
+            `<span class="chev ${hasSubs ? '' : 'none'}" aria-hidden="true">›</span>` +
+            `<span class="bar-emoji" aria-hidden="true">${g.cat ? esc(g.cat.emoji) : '·'}</span>${name}</button>` +
+            cells(g.total) +
+            `<button type="button" class="bar-detail" data-detail aria-label="${name} 내역 보기" title="내역 보기">${DETAIL_ICON}</button>` +
+            `</div>`;
+          // 소분류: 누르면 해당 내역을 모달로
+          const subs = open
+            ? [...g.subs.entries()]
+                .sort((x, y) => y[1].total - x[1].total)
+                .map(
+                  ([sk, x]) =>
+                    `<button type="button" class="bar-row sub" data-cat="${catKey}" data-sub="${sk}" title="내역 보기">` +
+                    `<span class="bar-name">${esc(x.name)}</span>${cells(x.total)}<span></span></button>`,
+                )
+                .join('')
+            : '';
+          return head + subs;
+        })
+        .join('');
+
+      const list = statsType === 'expense' ? db.methods : db.accounts;
+      const pays = new Map();
+      for (const e of typed) {
+        const p = list.find((x) => x.id === (statsType === 'expense' ? e.methodId : e.accountId));
+        const key = p ? p.id : '';
+        pays.set(key, { id: key, name: p ? p.name : '미지정', total: (pays.get(key) ? pays.get(key).total : 0) + e.amount });
+      }
+      const paySorted = [...pays.values()].sort((a, b) => b.total - a.total);
+      const payMax = paySorted[0].total;
+      $('#payBars').innerHTML = paySorted
+        .map(
+          (x) =>
+            `<button type="button" class="bar-row" data-pay="${x.id}" title="내역 보기"><span class="bar-name">${esc(x.name)}</span>` +
+            `<span class="bar-track"><span class="bar" style="width:${(x.total / payMax) * 100}%"></span></span>` +
+            `<span class="bar-val">${won(x.total)}원</span><span class="bar-pct">${pct(x.total, whole)}</span></button>`,
+        )
+        .join('');
+    }
+
+    // --- 고정지출: 이 달에 고정지출로 표시한 내역만, 금액 큰 순
+    const fixedList = cur
+      .filter((e) => e.type === 'expense' && e.fixed)
+      .sort((a, b) => b.amount - a.amount || (a.at < b.at ? -1 : 1));
+    $('#fixedCard').hidden = statsType !== 'expense';
+    $('#fixedTotal').textContent = fixedList.length ? `${won(fixed)}원 (${fixedList.length}건)` : '';
+    $('#fixedList').innerHTML = fixedList.length
+      ? fixedList
+          .map((e) => {
+            const cat = catById.get(e.catId);
+            const sub = cat && cat.subs.find((x) => x.id === e.subId);
+            const pay = (db.methods.find((x) => x.id === e.methodId) || {}).name;
+            const meta =
+              (e.payee ? `<span class="tag payee">${esc(e.payee)}</span>` : '') +
+              (cat ? `<span class="tag cat">${esc(cat.name)}${sub ? ` · ${esc(sub.name)}` : ''}</span>` : '') +
+              (pay ? `<span class="tag pay">${esc(pay)}</span>` : '');
+            return (
+              `<div class="f-row"><span class="f-date">${fromISO(e.at).getDate()}일</span>` +
+              `<span class="row-main"><span class="row-title ${e.memo ? '' : 'none'}">${e.memo ? esc(e.memo) : '내역 없음'}</span>` +
+              (meta ? `<span class="row-meta">${meta}</span>` : '') +
+              `</span><span class="row-amt">${won(e.amount)}원</span></div>`
+            );
+          })
+          .join('')
+      : `<p class="stats-empty">이 달에는 고정지출이 없어요.</p>`;
+
+    // --- TOP 5 거래처 / 내역: 금액 순, 금액(건수)
+    const top5 = (field, target) => {
+      const map = new Map();
+      for (const e of typed) {
+        const name = e[field];
+        if (!name) continue;
+        const x = map.get(name) || { name, total: 0, count: 0 };
+        x.total += e.amount;
+        x.count += 1;
+        map.set(name, x);
+      }
+      const rows = [...map.values()].sort((a, b) => b.total - a.total || b.count - a.count).slice(0, 5);
+      statsTop[field] = rows.map((x) => x.name); // 눌렀을 때 어떤 이름인지 찾으려고 기억해 둔다
+      $(target).innerHTML = rows.length
+        ? rows
+            .map(
+              (x, i) =>
+                `<button type="button" class="bar-row top" data-i="${i}" title="내역 보기"><span class="bar-name"><span class="rank">${i + 1}</span>${esc(x.name)}</span>` +
+                `<span class="bar-track"><span class="bar" style="width:${(x.total / rows[0].total) * 100}%"></span></span>` +
+                `<span class="bar-val">${won(x.total)}원 <span class="cnt">(${x.count}건)</span></span></button>`,
+            )
+            .join('')
+        : empty;
+    };
+    $('#topPayeeTitle').textContent = `TOP 5 거래처 · ${typeName}`;
+    $('#topMemoTitle').textContent = `TOP 5 내역 · ${typeName}`;
+    top5('payee', '#topPayee');
+    top5('memo', '#topMemo');
+  }
+
+  // 월별 통계에서 고른 조건(카테고리·수단·거래처·내역)에 맞는 이 달 내역을 모달로 보여준다.
+  // 보고 있는 달, 지출/수입 전환을 그대로 따른다.
+  // groupOf를 주면 그 기준(예: 소분류)으로 나눠 묶음마다 건수·합계·비중을 붙인다. 금액이 큰 묶음이 위.
+  function showEntriesModal(title, match, groupOf) {
+    const catById = new Map(db.cats.map((c) => [c.id, c]));
+    const order = new Map(db.entries.map((e, i) => [e.id, i]));
+    const list = monthEntries(viewY, viewM)
+      .filter((e) => e.type === statsType && match(e, catById))
+      .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : order.get(b.id) - order.get(a.id)));
+
+    const typeName = statsType === 'expense' ? '지출' : '수입';
+    $('#modalTitle').textContent = title;
+    $('#modalSub').textContent =
+      `${viewY}년 ${viewM + 1}월 ${typeName} · ${list.length}건 · ${won(list.reduce((acc, e) => acc + e.amount, 0))}원`;
+
+    const sign = statsType === 'income' ? '+' : '-';
+    const rowHtml = (e) => {
+        const d = fromISO(e.at);
+        const cat = catById.get(e.catId);
+        const sub = cat && cat.subs.find((x) => x.id === e.subId);
+        const pay = ((statsType === 'expense' ? db.methods : db.accounts).find((x) => x.id === (statsType === 'expense' ? e.methodId : e.accountId)) || {}).name;
+        const meta =
+          (e.payee ? `<span class="tag payee">${esc(e.payee)}</span>` : '') +
+          (cat && !groupOf ? `<span class="tag cat">${esc(cat.name)}${sub ? ` · ${esc(sub.name)}` : ''}</span>` : '') + // 묶어 볼 때는 머리줄이 분류를 말해 준다
+          (pay ? `<span class="tag pay">${esc(pay)}</span>` : '') +
+          (e.fixed ? `<span class="tag fixed">고정지출</span>` : '');
+        return (
+          `<div class="m-row">` +
+          `<span class="m-date">${d.getDate()}일 (${WD[d.getDay()]})<small>${e.at.slice(11)}</small></span>` +
+          `<span class="row-main"><span class="row-title ${e.memo ? '' : 'none'}">${e.memo ? esc(e.memo) : '내역 없음'}</span>` +
+          (meta ? `<span class="row-meta">${meta}</span>` : '') +
+          `</span>` +
+          `<span class="row-amt ${e.type}">${sign}${won(e.amount)}원</span>` +
+          `</div>`
+        );
+    };
+    if (groupOf) {
+      const whole = list.reduce((acc, e) => acc + e.amount, 0);
+      const groups = new Map();
+      for (const e of list) {
+        const g = groupOf(e, catById);
+        if (!groups.has(g.key)) groups.set(g.key, { label: g.label, total: 0, items: [] });
+        const x = groups.get(g.key);
+        x.total += e.amount;
+        x.items.push(e);
+      }
+      $('#modalBody').innerHTML = [...groups.values()]
+        .sort((a, b) => b.total - a.total)
+        .map(
+          (g) =>
+            `<section class="m-group"><h3><span>${esc(g.label)}</span>` +
+            `<span class="m-group-sum">${g.items.length}건 · ${won(g.total)}원 <small>${pct(g.total, whole)}</small></span></h3>` +
+            g.items.map(rowHtml).join('') +
+            `</section>`,
+        )
+        .join('');
+    } else {
+      $('#modalBody').innerHTML = list.map(rowHtml).join('');
+    }
+    $('#entryModal').showModal();
+    $('#modalBody').scrollTop = 0;
+  }
+
+  // 카테고리: subKey가 undefined면 대분류 전체, ''이면 소분류가 없는 내역
+  function openCatModal(catKey, subKey) {
+    const cat = db.cats.find((c) => c.id === catKey);
+    const sub = cat && subKey ? cat.subs.find((x) => x.id === subKey) : null;
+    const title = (cat ? `${cat.emoji} ${cat.name}` : '미분류') + (subKey === undefined ? '' : ` · ${sub ? sub.name : '소분류 없음'}`);
+    const subOf = (e, catById) => {
+      const c = catById.get(e.catId);
+      return (c && c.subs.find((y) => y.id === e.subId)) || null;
+    };
+    showEntriesModal(
+      title,
+      (e, catById) => {
+        const c = catById.get(e.catId);
+        if ((c ? c.id : '') !== catKey) return false;
+        if (subKey === undefined) return true;
+        const x = subOf(e, catById);
+        return (x ? x.id : '') === subKey;
+      },
+      // 대분류 전체를 볼 때는 소분류별로 나눠 보여준다
+      cat && subKey === undefined
+        ? (e, catById) => {
+            const x = subOf(e, catById);
+            return { key: x ? x.id : '', label: x ? x.name : '소분류 없음' };
+          }
+        : undefined,
+    );
+  }
+  // 수단(수입이면 계좌): payKey가 ''이면 지정되지 않은 내역
+  function openPayModal(payKey) {
+    const list = statsType === 'expense' ? db.methods : db.accounts;
+    const idOf = (e) => {
+      const p = list.find((x) => x.id === (statsType === 'expense' ? e.methodId : e.accountId));
+      return p ? p.id : '';
+    };
+    const p = list.find((x) => x.id === payKey);
+    showEntriesModal(`${statsType === 'expense' ? '수단' : '계좌'} · ${p ? p.name : '미지정'}`, (e) => idOf(e) === payKey);
+  }
+  // TOP 5의 거래처·내역: 이름이 글자 그대로 같은 내역
+  function openTopModal(field, name) {
+    showEntriesModal(`${field === 'payee' ? '거래처' : '내역'} · ${name}`, (e) => e[field] === name);
+  }
+  $('#payBars').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pay]');
+    if (b) openPayModal(b.dataset.pay);
+  });
+  [['#topPayee', 'payee'], ['#topMemo', 'memo']].forEach(([sel, field]) => {
+    $(sel).addEventListener('click', (e) => {
+      const b = e.target.closest('[data-i]');
+      const name = b && statsTop[field][Number(b.dataset.i)];
+      if (name !== undefined && name !== null && b) openTopModal(field, name);
+    });
+  });
+  $('#modalClose').addEventListener('click', () => $('#entryModal').close());
+  // 바깥(어두운 부분)을 누르면 닫는다
+  $('#entryModal').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) e.currentTarget.close();
+  });
+
+  // ---------- 대시보드 ----------
+  // 이번 달까지 최근 6개월 수입/지출 막대 + 같은 값을 담은 표
+  function renderTrend() {
+    const today = new Date();
+    const months = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(today.getFullYear(), today.getMonth() - i, 1);
+      const list = monthEntries(d.getFullYear(), d.getMonth());
+      months.push({ y: d.getFullYear(), m: d.getMonth(), inc: sumOf(list, 'income'), exp: sumOf(list, 'expense') });
+    }
+    const label = (x) => `${x.y !== today.getFullYear() ? `${String(x.y).slice(2)}년 ` : ''}${x.m + 1}월`;
+
+    $('#trendTable').innerHTML =
+      `<thead><tr><th scope="col">월</th><th scope="col">수입</th><th scope="col">지출</th><th scope="col">합계</th></tr></thead><tbody>` +
+      months
+        .map(
+          (x, i) =>
+            `<tr class="${i === 5 ? 'cur' : ''}"><th scope="row">${label(x)}</th><td>${won(x.inc)}</td><td>${won(x.exp)}</td><td>${signed(x.inc - x.exp).replace(/[+원]/g, '')}</td></tr>`,
+        )
+        .join('') +
+      `</tbody>`;
+
+    const box = $('#trendChart');
+    const top = Math.max(...months.map((x) => Math.max(x.inc, x.exp)));
+    if (!top) {
+      box.innerHTML = `<p class="stats-empty">최근 6개월 내역이 없어요.</p>`;
+      return;
+    }
+    // 눈금: 1·2·2.5·5 × 10ⁿ 단위로 깔끔하게
+    const raw = top / 4;
+    const pow = 10 ** Math.floor(Math.log10(raw));
+    const n = raw / pow;
+    const step = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * pow;
+    const yMax = Math.ceil(top / step) * step;
+
+    const W = Math.max(320, box.clientWidth || 600);
+    const H = 240;
+    const L = 52, R = 8, T = 12, B = 30;
+    const pw = W - L - R;
+    const ph = H - T - B;
+    const y = (v) => T + ph - (v / yMax) * ph;
+    const bw = pw / months.length;
+    const cw = Math.min(20, (bw - 18) / 2); // 막대 두께 상한 20px, 둘 사이 2px 간격
+    // 위쪽만 둥글고(4px) 바닥은 각진 기둥
+    const col = (x, v, cls) => {
+      if (!v) return '';
+      const yy = y(v);
+      const r = Math.min(4, cw / 2, T + ph - yy);
+      return `<path class="col ${cls}" d="M${x},${T + ph}V${yy + r}Q${x},${yy} ${x + r},${yy}H${x + cw - r}Q${x + cw},${yy} ${x + cw},${yy + r}V${T + ph}Z"/>`;
+    };
+
+    let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="최근 6개월 수입·지출">`;
+    for (let v = 0; v <= yMax + step / 2; v += step) {
+      svg += `<line class="grid ${v === 0 ? 'base' : ''}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/>`;
+      svg += `<text class="tick" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${compactWon(v)}</text>`;
+    }
+    months.forEach((x, i) => {
+      const x0 = L + i * bw;
+      const c = x0 + bw / 2;
+      // 달 전체가 hover/포커스 대상. 막대는 그 위에 그리되 포인터는 통과시킨다.
+      svg += `<rect class="hit" x="${x0}" y="${T}" width="${bw}" height="${ph}" rx="6" tabindex="0" role="button" data-i="${i}" aria-label="${x.y}년 ${x.m + 1}월: 수입 ${won(x.inc)}원, 지출 ${won(x.exp)}원. 누르면 이 달의 월별 통계로 이동"/>`;
+      svg += col(c - cw - 1, x.inc, 'income') + col(c + 1, x.exp, 'expense');
+      svg += `<text class="xlab ${i === 5 ? 'cur' : ''}" x="${c}" y="${H - 9}" text-anchor="middle">${label(x)}</text>`;
+    });
+    box.innerHTML = svg + `</svg><div class="tip" hidden></div>`;
+
+    const tip = $('.tip', box);
+    const show = (hit) => {
+      const x = months[Number(hit.dataset.i)];
+      tip.innerHTML =
+        `<div class="tip-title">${x.y}년 ${x.m + 1}월</div>` +
+        `<div class="tip-row"><i class="key income"></i><span>수입</span><strong>${won(x.inc)}원</strong></div>` +
+        `<div class="tip-row"><i class="key expense"></i><span>지출</span><strong>${won(x.exp)}원</strong></div>` +
+        `<div class="tip-row sum"><i></i><span>합계</span><strong>${signed(x.inc - x.exp).replace('+', '')}</strong></div>`;
+      tip.hidden = false;
+      // 가리키는 달의 막대를 덮지 않게 옆에 띄운다 (오른쪽에 자리가 없으면 왼쪽)
+      const x0 = L + Number(hit.dataset.i) * bw;
+      const tw = tip.offsetWidth;
+      const right = x0 + bw + 6;
+      tip.style.left = `${right + tw <= W ? right : Math.max(0, x0 - tw - 6)}px`;
+      tip.style.top = `${T}px`;
+    };
+    const hide = () => { tip.hidden = true; };
+    const go = (hit) => {
+      const x = months[Number(hit.dataset.i)];
+      viewY = x.y;
+      viewM = x.m;
+      location.hash = '#stats'; // 그 달의 통계 화면으로
+    };
+    box.querySelectorAll('.hit').forEach((hit) => {
+      hit.addEventListener('pointerenter', () => show(hit));
+      hit.addEventListener('pointerleave', hide);
+      hit.addEventListener('focus', () => show(hit));
+      hit.addEventListener('blur', hide);
+      hit.addEventListener('click', () => go(hit));
+      hit.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(hit); }
+      });
+    });
+  }
+
+  $('#statsType').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-type]');
+    if (!b || b.dataset.type === statsType) return;
+    statsType = b.dataset.type;
+    renderStats();
+  });
+  $('#catBars').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-cat]');
+    if (!row) return;
+    const id = row.dataset.cat;
+    if (row.dataset.sub !== undefined) return openCatModal(id, row.dataset.sub); // 소분류 → 그 소분류 내역
+    if (e.target.closest('[data-detail]') || row.dataset.all) return openCatModal(id); // 아이콘, 또는 펼칠 것이 없는 대분류 → 전체 내역
+    if (openCats.has(id)) openCats.delete(id);
+    else openCats.add(id);
+    renderStats();
+    const again = $(`#catBars .parent[data-cat="${id}"] .bar-name`);
+    if (again) again.focus();
+  });
+  let resizeTimer;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { if (view === 'dash') renderTrend(); }, 120);
+  });
+
+  // ---------- 달력 ----------
+  let calSel = null; // 고른 날짜 'YYYY-MM-DD'
+  function renderCalView() {
+    $('#calLabel').textContent = `${viewY}년 ${viewM + 1}월`;
+    const ym = `${viewY}-${pad(viewM + 1)}`;
+    const list = monthEntries(viewY, viewM);
+    const byDay = new Map();
+    for (const e of list) {
+      const k = e.at.slice(0, 10);
+      const o = byDay.get(k) || { inc: 0, exp: 0 };
+      if (e.type === 'income') o.inc += e.amount;
+      else o.exp += e.amount;
+      byDay.set(k, o);
+    }
+    const inc = sumOf(list, 'income');
+    const exp = sumOf(list, 'expense');
+    $('#calSum').innerHTML = `<span class="inc">수입 ${inc ? '+' : ''}${won(inc)}원</span><span>지출 ${exp ? '-' : ''}${won(exp)}원</span>`;
+
+    const today = toISO(new Date()).slice(0, 10);
+    // 다른 달로 넘어오면 오늘(이번 달일 때) 또는 1일을 고른다
+    if (!calSel || !calSel.startsWith(ym)) calSel = today.startsWith(ym) ? today : `${ym}-01`;
+
+    const startWd = new Date(viewY, viewM, 1).getDay();
+    const days = new Date(viewY, viewM + 1, 0).getDate();
+    // 합계 칸: 수입(+)과 지출(-)을 두 줄로. 둘 다 없으면 가운뎃점.
+    const sums = (o) =>
+      (o.inc ? `<span class="amt inc">+${won(o.inc)}</span>` : '') +
+      (o.exp ? `<span class="amt">-${won(o.exp)}</span>` : '') +
+      (!o.inc && !o.exp ? `<span class="amt none">·</span>` : '');
+    const add = (acc, o) => { if (o) { acc.inc += o.inc; acc.exp += o.exp; } return acc; };
+    const byWd = Array.from({ length: 7 }, () => ({ inc: 0, exp: 0 })); // 요일별 합계
+
+    // 한 줄 = 한 주(일~토) + 맨 오른쪽에 그 주의 합계
+    const weeks = Math.ceil((startWd + days) / 7);
+    let h = '';
+    for (let w = 0; w < weeks; w++) {
+      const week = { inc: 0, exp: 0 };
+      for (let wd = 0; wd < 7; wd++) {
+        const d = w * 7 + wd - startWd + 1;
+        if (d < 1 || d > days) { h += '<span class="calv-blank"></span>'; continue; }
+        const key = `${ym}-${pad(d)}`;
+        const o = byDay.get(key);
+        add(week, o);
+        add(byWd[wd], o);
+        const cls = ['calv-day', key === calSel ? 'on' : '', key === today ? 'today' : '', wd === 0 ? 'sun' : wd === 6 ? 'sat' : ''].join(' ');
+        const label = `${viewM + 1}월 ${d}일` + (o ? `, 수입 ${won(o.inc)}원, 지출 ${won(o.exp)}원` : ', 내역 없음');
+        h +=
+          `<button type="button" class="${cls}" data-date="${key}" aria-pressed="${key === calSel}" aria-label="${label}">` +
+          `<span class="n">${d}</span>` +
+          (o && o.inc ? `<span class="amt inc">+${won(o.inc)}</span>` : '') +
+          (o && o.exp ? `<span class="amt">-${won(o.exp)}</span>` : '') +
+          `</button>`;
+      }
+      h += `<div class="calv-sumcell week" aria-label="${w + 1}주 합계"><span class="n">${w + 1}주</span>${sums(week)}</div>`;
+    }
+    // 맨 아래 줄 = 요일별 합계, 오른쪽 끝은 이 달 전체
+    h += byWd.map((o, wd) => `<div class="calv-sumcell wd" aria-label="${WD[wd]}요일 합계"><span class="n">${WD[wd]} 합계</span>${sums(o)}</div>`).join('');
+    h += `<div class="calv-sumcell wd total" aria-label="이 달 합계"><span class="n">합계</span>${sums({ inc, exp })}</div>`;
+    $('#calDays').innerHTML = h;
+
+    // 고른 날의 내역
+    const order = new Map(db.entries.map((e, i) => [e.id, i]));
+    const dayList = list
+      .filter((e) => e.at.startsWith(calSel))
+      .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : order.get(b.id) - order.get(a.id)));
+    const sd = fromISO(`${calSel}T00:00`);
+    const so = byDay.get(calSel);
+    $('#calDayTitle').textContent = `${sd.getMonth() + 1}월 ${sd.getDate()}일 (${WD[sd.getDay()]})`;
+    $('#calDayTotal').textContent = so ? [so.inc ? `+${won(so.inc)}원` : '', so.exp ? `-${won(so.exp)}원` : ''].filter(Boolean).join(' · ') : '';
+    const catById = new Map(db.cats.map((c) => [c.id, c]));
+    $('#calDayList').innerHTML = dayList.length
+      ? dayList
+          .map((e) => {
+            const cat = catById.get(e.catId);
+            const sub = cat && cat.subs.find((x) => x.id === e.subId);
+            const pay = ((e.type === 'expense' ? db.methods : db.accounts).find((x) => x.id === (e.type === 'expense' ? e.methodId : e.accountId)) || {}).name;
+            const meta =
+              (e.payee ? `<span class="tag payee">${esc(e.payee)}</span>` : '') +
+              (cat ? `<span class="tag cat">${esc(cat.name)}${sub ? ` · ${esc(sub.name)}` : ''}</span>` : '') +
+              (pay ? `<span class="tag pay">${esc(pay)}</span>` : '') +
+              (e.fixed ? `<span class="tag fixed">고정지출</span>` : '');
+            const sign = e.type === 'income' ? '+' : '-';
+            return (
+              `<button type="button" class="row calv-row" data-id="${e.id}" title="내역 관리에서 수정">` +
+              `<span class="row-time">${e.at.slice(11)}</span>` +
+              `<span class="row-main"><span class="row-title ${e.memo ? '' : 'none'}">${e.memo ? esc(e.memo) : '내역 없음'}</span>` +
+              (meta ? `<span class="row-meta">${meta}</span>` : '') +
+              `</span><span class="row-amt ${e.type}">${sign}${won(e.amount)}원</span></button>`
+            );
+          })
+          .join('')
+      : `<p class="stats-empty">이 날은 내역이 없어요.</p>`;
+  }
+  $('#calPrev').addEventListener('click', () => moveMonth(-1));
+  $('#calNext').addEventListener('click', () => moveMonth(1));
+  $('#calToday').addEventListener('click', () => { calSel = null; goThisMonth(); });
+  $('#calDays').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-date]');
+    if (!b) return;
+    calSel = b.dataset.date;
+    renderCalView();
+    const again = $(`#calDays [data-date="${calSel}"]`);
+    if (again) again.focus();
+  });
+  // 내역을 누르면 내역 관리로 가서 그 내역을 수정 상태로 연다
+  $('#calDayList').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-id]');
+    if (!row) return;
+    location.hash = '#ledger';
+    startEdit(row.dataset.id);
+  });
+
+  // ---------- 일괄 추가 ----------
+  // 표의 한 줄 = 내역 하나. 값은 bulk 배열이 원본이고, 칸(input/select)은 한 번 만들면 다시 만들지 않는다(포커스 유지).
+  let bulk = [];
+  const bulkBody = $('#bulkBody');
+  const bulkBlank = (prev) => {
+    const n = toISO(new Date());
+    // 새 줄은 윗줄의 구분·날짜·시간을 이어받는다
+    return {
+      type: prev ? prev.type : 'expense',
+      date: prev ? prev.date : n.slice(0, 10),
+      time: prev ? prev.time : n.slice(11),
+      amount: '', memo: '', payee: '', catId: '', subId: '', payId: '', fixed: false, err: {},
+    };
+  };
+  // 구분·날짜·시간은 기본값이라, 나머지가 비어 있으면 빈 줄로 본다
+  const bulkEmpty = (r) => !r.amount && !r.memo && !r.payee && !r.catId && !r.subId && !r.payId;
+
+  function bulkRowHtml(r, i) {
+    return (
+      `<tr data-i="${i}">` +
+      `<td class="b-no">${i + 1}</td>` +
+      `<td><select data-k="type" aria-label="구분"><option value="expense" ${r.type === 'expense' ? 'selected' : ''}>지출</option><option value="income" ${r.type === 'income' ? 'selected' : ''}>수입</option></select></td>` +
+      `<td><input type="date" data-k="date" value="${esc(r.date)}" aria-label="날짜"></td>` +
+      `<td><input type="time" data-k="time" value="${esc(r.time)}" aria-label="시간"></td>` +
+      `<td><input type="text" inputmode="numeric" class="num" data-k="amount" value="${esc(r.amount)}" aria-label="금액" autocomplete="off"></td>` +
+      `<td><input type="text" data-k="memo" value="${esc(r.memo)}" list="bulkMemoList" maxlength="100" aria-label="내역" autocomplete="off"></td>` +
+      `<td><input type="text" data-k="payee" value="${esc(r.payee)}" list="bulkPayeeList" maxlength="40" aria-label="거래처" autocomplete="off"></td>` +
+      `<td><select data-k="catId" aria-label="카테고리 대" required></select></td>` +
+      `<td><select data-k="subId" aria-label="카테고리 소" required></select></td>` +
+      `<td><select data-k="payId" aria-label="수단 또는 계좌" required></select></td>` +
+      `<td class="b-chk"><input type="checkbox" data-k="fixed" aria-label="고정지출"></td>` +
+      `<td class="b-del"><button type="button" data-del aria-label="${i + 1}번 줄 삭제" tabindex="-1">×</button></td>` +
+      `</tr>`
+    );
+  }
+
+  // 구분·대분류에 따라 달라지는 선택지(대/소/수단)와 고정지출 칸을 줄의 값에 맞춘다
+  function bulkSync(tr, r) {
+    const fill = (k, items, label) => {
+      const sel = $(`[data-k="${k}"]`, tr);
+      sel.innerHTML = `<option value="">선택</option>` + items.map((it) => `<option value="${it.id}">${esc(label(it))}</option>`).join('');
+      sel.value = items.some((it) => it.id === r[k]) ? r[k] : '';
+      r[k] = sel.value;
+      return sel;
+    };
+    const cats = db.cats.filter((c) => c.type === r.type);
+    fill('catId', cats, (c) => `${c.emoji} ${c.name}`);
+    const cat = cats.find((c) => c.id === r.catId);
+    fill('subId', cat ? cat.subs : [], (x) => x.name).disabled = !cat;
+    fill('payId', r.type === 'expense' ? db.methods : db.accounts, (p) => p.name);
+    const fx = $('[data-k="fixed"]', tr);
+    if (r.type !== 'expense') r.fixed = false;
+    fx.disabled = r.type !== 'expense';
+    fx.checked = r.fixed;
+    $('[data-k="type"]', tr).value = r.type;
+  }
+
+  function bulkPaintErrors() {
+    [...bulkBody.children].forEach((tr, i) => {
+      tr.querySelectorAll('[data-k]').forEach((ctl) => ctl.closest('td').classList.toggle('bad', !!bulk[i].err[ctl.dataset.k]));
+    });
+  }
+
+  function bulkSummary() {
+    const rows = bulk.filter((r) => !bulkEmpty(r));
+    const sum = (type) => rows.reduce((acc, r) => (r.type === type ? acc + (parseInt(r.amount.replace(/\D/g, ''), 10) || 0) : acc), 0);
+    $('#bulkSum').textContent = rows.length ? `${rows.length}줄 · 지출 ${won(sum('expense'))}원 · 수입 ${won(sum('income'))}원` : '';
+    bulkMarkDupes();
+  }
+
+  // 이미 등록된 내역 또는 표의 다른 줄과 구분·날짜·금액이 같은 줄에 ⚠ 표시 (저장은 막지 않는다)
+  function bulkMarkDupes() {
+    const keyOf = (type, date, amount) => `${type}|${date}|${amount}`;
+    const saved = new Set(db.entries.map((e) => keyOf(e.type, e.at.slice(0, 10), e.amount)));
+    const keys = bulk.map((r) => {
+      const amount = parseInt(r.amount.replace(/\D/g, ''), 10);
+      return bulkEmpty(r) || !amount ? null : keyOf(r.type, r.date, amount);
+    });
+    const inTable = new Map();
+    keys.forEach((k) => { if (k) inTable.set(k, (inTable.get(k) || 0) + 1); });
+    let count = 0;
+    [...bulkBody.children].forEach((tr, i) => {
+      const k = keys[i];
+      const dup = !!k && (saved.has(k) || inTable.get(k) > 1);
+      if (dup) count++;
+      tr.classList.toggle('dup', dup);
+      const no = tr.firstElementChild;
+      no.textContent = dup ? '⚠' : String(i + 1);
+      no.title = dup ? `${i + 1}번 줄: ${saved.has(k) ? '이미 등록된 내역' : '표의 다른 줄'}과 구분·날짜·금액이 같아요` : '';
+    });
+    const note = $('#bulkDupNote');
+    note.hidden = !count;
+    note.textContent = count ? `⚠ 표시된 ${count}줄은 이미 등록된 내역이나 표의 다른 줄과 구분·날짜·금액이 같습니다. 중복이면 그 줄을 지우세요.` : '';
+  }
+
+  function renderBulk() {
+    if (!bulk.length || !bulkEmpty(bulk[bulk.length - 1])) bulk.push(bulkBlank(bulk[bulk.length - 1]));
+    bulkBody.innerHTML = bulk.map(bulkRowHtml).join('');
+    [...bulkBody.children].forEach((tr, i) => bulkSync(tr, bulk[i]));
+    bulkPaintErrors();
+    bulkSummary();
+    // 써 본 내역·거래처를 최근 순으로 추천
+    const recent = (field) => {
+      const seen = new Set();
+      [...db.entries].sort((a, b) => (a.at < b.at ? 1 : -1)).forEach((e) => { if (e[field]) seen.add(e[field]); });
+      return [...seen].slice(0, 200).map((v) => `<option value="${esc(v)}"></option>`).join('');
+    };
+    $('#bulkMemoList').innerHTML = recent('memo');
+    $('#bulkPayeeList').innerHTML = recent('payee');
+  }
+
+  // 한 줄에서 빠졌거나 잘못된 칸을 { 칸이름: true } 로 돌려준다 (내역 관리와 같은 필수 규칙)
+  function bulkValidate(r) {
+    const err = {};
+    const cat = db.cats.find((c) => c.id === r.catId && c.type === r.type);
+    const pays = r.type === 'expense' ? db.methods : db.accounts;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(r.date)) err.date = true;
+    if (!/^\d{2}:\d{2}/.test(r.time)) err.time = true;
+    if (!(parseInt(r.amount.replace(/\D/g, ''), 10) > 0)) err.amount = true;
+    if (!r.memo.trim()) err.memo = true;
+    if (!r.payee.trim()) err.payee = true;
+    if (!cat) err.catId = true;
+    if (r.type === 'expense' && (!cat || !cat.subs.some((x) => x.id === r.subId))) err.subId = true; // 수입은 소가 선택 사항
+    if (!pays.some((p) => p.id === r.payId)) err.payId = true;
+    return err;
+  }
+
+  // 거래처가 같은(같은 구분) 가장 최근 내역대로 빈 칸을 채운다. 이미 고른 칸은 건드리지 않는다.
+  function bulkFillFromPayee(r) {
+    const name = r.payee.trim();
+    if (!name) return;
+    let last = null;
+    for (const e of db.entries) {
+      if (e.type !== r.type || e.payee !== name) continue;
+      if (!last || e.at >= last.at) last = e;
+    }
+    if (!last) return;
+    if (!r.catId) {
+      const cat = db.cats.find((c) => c.id === last.catId && c.type === r.type);
+      if (cat) {
+        r.catId = cat.id;
+        r.subId = cat.subs.some((x) => x.id === last.subId) ? last.subId : '';
+        if (r.type === 'expense') r.fixed = !!last.fixed;
+      }
+    }
+    if (!r.payId) {
+      const id = r.type === 'expense' ? last.methodId : last.accountId;
+      if ((r.type === 'expense' ? db.methods : db.accounts).some((p) => p.id === id)) r.payId = id;
+    }
+  }
+  function bulkAutofill(tr, r) {
+    bulkFillFromPayee(r);
+    bulkSync(tr, r);
+    ['catId', 'subId', 'payId'].forEach((k) => { if (r[k]) delete r.err[k]; });
+    bulkPaintErrors();
+  }
+
+  function formatAmountInput(a) {
+    const digitsBefore = a.value.slice(0, a.selectionStart).replace(/\D/g, '').length;
+    const digits = a.value.replace(/\D/g, '').slice(0, 13);
+    a.value = digits ? Number(digits).toLocaleString('ko-KR') : '';
+    let pos = 0;
+    for (let seen = 0; seen < digitsBefore && pos < a.value.length; pos++) {
+      if (/\d/.test(a.value[pos])) seen++;
+    }
+    a.setSelectionRange(pos, pos);
+  }
+
+  function bulkEdit(e) {
+    const ctl = e.target.closest('[data-k]');
+    if (!ctl) return;
+    const tr = ctl.closest('tr');
+    const r = bulk[Number(tr.dataset.i)];
+    const k = ctl.dataset.k;
+    if (k === 'amount') formatAmountInput(ctl);
+    r[k] = k === 'fixed' ? ctl.checked : ctl.value;
+    if (r.err[k]) {
+      delete r.err[k];
+      ctl.closest('td').classList.remove('bad');
+    }
+    if (e.type === 'change') {
+      if (k === 'type') { r.catId = r.subId = r.payId = ''; bulkSync(tr, r); }
+      else if (k === 'catId') { r.subId = ''; bulkSync(tr, r); }
+      else if (k === 'payee') bulkAutofill(tr, r);
+    }
+    // 마지막 줄에 뭔가 적히면 빈 줄을 하나 더 붙여, 항상 적을 자리가 있게 한다
+    const lastRow = bulk[bulk.length - 1];
+    if (!bulkEmpty(lastRow)) {
+      bulk.push(bulkBlank(lastRow));
+      bulkBody.insertAdjacentHTML('beforeend', bulkRowHtml(bulk[bulk.length - 1], bulk.length - 1));
+      bulkSync(bulkBody.lastElementChild, bulk[bulk.length - 1]);
+    }
+    bulkSummary();
+    $('#bulkMsg').hidden = true;
+  }
+  bulkBody.addEventListener('input', bulkEdit);
+  bulkBody.addEventListener('change', bulkEdit);
+
+  bulkBody.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    const ctl = e.target.closest('[data-k]');
+    if (!ctl) return;
+    e.preventDefault();
+    if (e.metaKey || e.ctrlKey) {
+      ctl.blur(); // 치던 칸의 값을 확정한 뒤 저장
+      return saveBulk();
+    }
+    const tr = ctl.closest('tr');
+    const next = e.shiftKey ? tr.previousElementSibling : tr.nextElementSibling;
+    if (!next) return;
+    const target = $(`[data-k="${ctl.dataset.k}"]`, next);
+    target.focus();
+    if (target.type === 'text') target.select();
+  });
+
+  bulkBody.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-del]');
+    if (!btn) return;
+    bulk.splice(Number(btn.closest('tr').dataset.i), 1);
+    renderBulk();
+  });
+
+  function saveBulk() {
+    const msg = $('#bulkMsg');
+    let badRows = 0;
+    let firstBad = null;
+    bulk.forEach((r, i) => {
+      r.err = bulkEmpty(r) ? {} : bulkValidate(r);
+      if (Object.keys(r.err).length) {
+        badRows++;
+        if (firstBad === null) firstBad = i;
+      }
+    });
+    bulkPaintErrors();
+
+    const rows = bulk.filter((r) => !bulkEmpty(r));
+    if (!rows.length) {
+      msg.textContent = '적은 줄이 없어요.';
+      msg.hidden = false;
+      return;
+    }
+    // 하나라도 빈 칸이 있으면 아무것도 저장하지 않는다
+    if (badRows) {
+      msg.textContent = `${badRows}줄에 빈 칸이 있어 저장하지 않았어요. 빨간 칸을 채워 주세요.`;
+      msg.hidden = false;
+      const cell = $('td.bad [data-k]', bulkBody.children[firstBad]);
+      if (cell) cell.focus();
+      return;
+    }
+    for (const r of rows) {
+      const entry = {
+        id: uid(),
+        type: r.type,
+        amount: parseInt(r.amount.replace(/\D/g, ''), 10),
+        memo: r.memo.trim(),
+        payee: r.payee.trim(),
+        at: `${r.date}T${r.time.slice(0, 5)}`,
+        catId: r.catId,
+        subId: r.subId,
+      };
+      if (r.type === 'expense') {
+        entry.methodId = r.payId;
+        entry.fixed = r.fixed;
+      } else {
+        entry.accountId = r.payId;
+      }
+      db.entries.push(entry);
+    }
+    save(`일괄 추가 ${rows.length}건`);
+    msg.hidden = true;
+    toast(`${rows.length}건 저장했어요`);
+    bulk = [];
+    renderBulk();
+    $('[data-k="amount"]', bulkBody).focus();
+  }
+  // ----- 양식 복사: AI에게 줄 안내문. 지금 등록된 카테고리·수단·계좌 목록을 담는다 (내역 데이터는 담지 않는다)
+  const BULK_HEADER = '구분,날짜,시간,금액,내역,거래처,카테고리대,카테고리소,수단,고정';
+  function bulkGuideText() {
+    const catLines = (type) => {
+      const cats = db.cats.filter((c) => c.type === type);
+      // 지출은 소분류가 필수라 소분류 없는 대분류를 못 쓴다. 수입은 소분류를 비워도 된다.
+      const none = type === 'expense' ? '(소분류 없음 → 이 대분류는 쓰지 말 것)' : '(소분류 없음 → 카테고리소는 비워 둘 것)';
+      return cats.length
+        ? cats.map((c) => `- ${c.name}: ${c.subs.length ? c.subs.map((x) => x.name).join(' | ') : none}`).join('\n')
+        : '- (등록된 항목 없음 → 카테고리 칸은 비워 둘 것)';
+    };
+    const names = (list) => (list.length ? list.map((x) => `- ${x.name}`).join('\n') : '- (등록된 항목 없음 → 수단 칸은 비워 둘 것)');
+    // 예시는 실제 등록된 이름으로 만든다
+    const csv = (v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const pick = (type) => {
+      const cats = db.cats.filter((c) => c.type === type);
+      const cat = cats.find((c) => c.subs.length) || (type === 'income' ? cats[0] : null);
+      const pay = (type === 'expense' ? db.methods : db.accounts)[0];
+      return [cat ? csv(cat.name) : '', cat && cat.subs.length ? csv(cat.subs[0].name) : '', pay ? csv(pay.name) : ''].join(',');
+    };
+    const day = toISO(new Date()).slice(0, 10);
+    return [
+      '# 가계부 일괄 추가 양식',
+      '',
+      '맨 아래 "원본 데이터"에 있는 거래를 이 양식의 CSV로 바꿔 주세요.',
+      '',
+      '## 출력 형식',
+      '- 코드블록 하나에 CSV만 출력합니다. 설명이나 다른 글은 쓰지 않습니다.',
+      '- 첫 줄은 아래 헤더를 그대로 씁니다. 그 아래 한 줄이 거래 하나입니다.',
+      '',
+      BULK_HEADER,
+      '',
+      '## 열 규칙 (순서 고정, 10개)',
+      '1. 구분: `지출` 또는 `수입`',
+      '2. 날짜: `YYYY-MM-DD` (예: ' + day + ')',
+      '3. 시간: `HH:MM` 24시간제. 원본에 시간이 없으면 비워 둡니다.',
+      '4. 금액: 쉼표·원·부호 없는 양의 정수 (예: 12000)',
+      '5. 내역: 무엇을 샀는지, 무슨 돈인지 짧게 (예: 아메리카노, 11월 월세)',
+      '6. 거래처: 가게나 상대방 이름 (예: 스타벅스, 쿠팡)',
+      '7. 카테고리대: 아래 목록의 대분류 이름을 글자 그대로',
+      '8. 카테고리소: 그 대분류에 딸린 소분류 이름을 글자 그대로. 지출은 반드시 채우고, 수입은 맞는 것이 없으면 비워도 됩니다.',
+      '9. 수단: 지출이면 "수단" 목록, 수입이면 "계좌" 목록의 이름을 글자 그대로',
+      '10. 고정: 월세·구독료처럼 매달 반복되는 지출이면 `Y`, 아니면 비워 둡니다. 수입은 항상 비워 둡니다.',
+      '',
+      '## 꼭 지킬 것',
+      '- 카테고리와 수단은 아래 목록에 있는 이름만 씁니다. 새 이름을 만들지 않습니다.',
+      '- 맞는 항목이 없거나 확신이 없으면 추측하지 말고 그 칸을 비워 둡니다. (지출의 카테고리는 대·소 두 칸 모두)',
+      '- 원본에 있는 거래를 빠짐없이 옮기고, 원본에 없는 거래를 만들지 않습니다.',
+      '- 결제가 취소된 거래는 넣지 않습니다.',
+      '- 값에 쉼표(,)나 큰따옴표(")가 들어 있으면 값을 큰따옴표로 감싸고, 안의 큰따옴표는 ""로 씁니다.',
+      '',
+      '## 지출 카테고리 (대분류: 소분류 | 소분류 …)',
+      catLines('expense'),
+      '',
+      '## 수입 카테고리 (대분류: 소분류 | 소분류 …)',
+      catLines('income'),
+      '',
+      '## 수단 (지출에 사용)',
+      names(db.methods),
+      '',
+      '## 계좌 (수입에 사용)',
+      names(db.accounts),
+      '',
+      // 내역·거래처는 일부러 뜻 없는 말로 둔다. 실제 낱말을 쓰면 AI가 "월세 → 이 카테고리"처럼 잘못 배운다.
+      '## 출력 예시 (형식만 보여 줍니다. 내역·거래처·분류는 뜻이 없으니 따라 하지 마세요)',
+      BULK_HEADER,
+      `지출,${day},12:30,9000,예시 내역,예시 거래처,${pick('expense')},`,
+      `지출,${day},,650000,"쉼표가 든, 예시 내역",예시 거래처,${pick('expense')},Y`,
+      `수입,${day},09:00,3500000,예시 내역,예시 거래처,${pick('income')},`,
+      '',
+      '## 원본 데이터',
+      '(이 아래에 가져온 내용을 붙여 넣으세요)',
+      '',
+    ].join('\n');
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (err) {
+      // 클립보드 API를 못 쓰는 환경(파일로 직접 연 경우 등)에서는 예전 방식으로
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      ta.remove();
+      return ok;
+    }
+  }
+  $('#bulkGuide').addEventListener('click', async () => {
+    const ok = await copyText(bulkGuideText());
+    toast(ok ? '양식을 복사했어요. AI에게 원본과 함께 붙여 넣으세요.' : '복사하지 못했어요. 브라우저 권한을 확인하세요.');
+  });
+
+  // ----- CSV 해석: 따옴표·쉼표·줄바꿈을 처리한다. 엑셀에서 복사한 탭 구분도 받는다.
+  function parseCsv(text) {
+    const lines = text.replace(/\r\n?/g, '\n').split('\n').filter((l) => !/^\s*```/.test(l)); // 코드블록 표시는 버린다
+    const src = lines.join('\n');
+    const first = lines.find((l) => l.trim()) || '';
+    // 첫 줄에 탭이 쉼표보다 많으면 탭 구분으로 본다 (금액 "2,400"처럼 값 안에 쉼표가 있을 수 있다)
+    const count = (ch) => first.split(ch).length - 1;
+    const sep = count('\t') > 0 && count('\t') >= count(',') ? '\t' : ',';
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let quoted = false;
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (quoted) {
+        if (ch === '"' && src[i + 1] === '"') { cell += '"'; i++; }
+        else if (ch === '"') quoted = false;
+        else cell += ch;
+      } else if (ch === '"' && cell === '') quoted = true;
+      else if (ch === sep) { row.push(cell); cell = ''; }
+      else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += ch;
+    }
+    row.push(cell);
+    rows.push(row);
+    return rows.map((r) => r.map((c) => c.trim())).filter((r) => r.some((c) => c));
+  }
+
+  // CSV 한 줄 → 표의 한 줄. 구분을 알 수 없으면 null.
+  function bulkRowFromCsv(c) {
+    const type = c[0] === '지출' ? 'expense' : c[0] === '수입' ? 'income' : null;
+    if (!type) return null;
+    const r = bulkBlank();
+    r.type = type;
+    const dm = (c[1] || '').match(/^(\d{4})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})\.?$/);
+    r.date = dm ? `${dm[1]}-${pad(Number(dm[2]))}-${pad(Number(dm[3]))}` : '';
+    const tm = (c[2] || '').match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+    // 시간이 비어 있으면 12:00, 적혀 있는데 형식이 다르면 비워서 빨갛게 보이게 한다
+    r.time = !c[2] ? '12:00' : tm && Number(tm[1]) < 24 && Number(tm[2]) < 60 ? `${pad(Number(tm[1]))}:${tm[2]}` : '';
+    const digits = (c[3] || '').replace(/\D/g, '').slice(0, 13);
+    r.amount = digits && Number(digits) ? Number(digits).toLocaleString('ko-KR') : '';
+    r.memo = (c[4] || '').slice(0, 100);
+    r.payee = (c[5] || '').slice(0, 40);
+    // 이름이 등록된 것과 글자 그대로 같을 때만 고른다 (이모지를 붙여 온 경우도 받는다)
+    const same = (item, v) => item.name === v || `${item.emoji || ''} ${item.name}`.trim() === v;
+    const cat = c[6] ? db.cats.find((x) => x.type === type && same(x, c[6])) : null;
+    const sub = cat && c[7] ? cat.subs.find((x) => same(x, c[7])) : null;
+    r.catId = cat ? cat.id : '';
+    r.subId = sub ? sub.id : '';
+    const pay = c[8] ? (type === 'expense' ? db.methods : db.accounts).find((x) => same(x, c[8])) : null;
+    r.payId = pay ? pay.id : '';
+    r.fixed = type === 'expense' && /^(y|yes|true|1|o|예|고정)$/i.test(c[9] || '');
+    if (!r.catId || !r.payId) bulkFillFromPayee(r); // 못 고른 칸은 거래처의 지난 내역으로 한 번 더
+    r.err = bulkValidate(r); // 빠진 칸은 넣자마자 빨갛게
+    return r;
+  }
+
+  $('#bulkImport').addEventListener('click', () => {
+    const box = $('#bulkCsv');
+    const out = $('#bulkImportMsg');
+    const rows = parseCsv(box.value);
+    if (rows.length && rows[0][0] === '구분') rows.shift(); // 헤더 줄
+    if (!rows.length) {
+      out.textContent = '넣을 내용이 없어요. AI가 만들어 준 CSV를 붙여 넣으세요.';
+      out.hidden = false;
+      box.focus();
+      return;
+    }
+    const added = [];
+    let skipped = 0;
+    for (const c of rows) {
+      const r = bulkRowFromCsv(c);
+      // 구분을 모르거나, 금액·내역·거래처가 모두 비어 건질 것이 없는 줄은 넣지 않는다
+      if (r && !bulkEmpty(r)) added.push(r);
+      else skipped++;
+    }
+    if (added.length) {
+      while (bulk.length && bulkEmpty(bulk[bulk.length - 1])) bulk.pop(); // 끝의 빈 줄 뒤가 아니라 적어 둔 줄 바로 뒤에 붙인다
+      bulk.push(...added);
+      renderBulk();
+      box.value = '';
+    }
+    const need = added.filter((r) => Object.keys(r.err).length).length;
+    out.textContent =
+      (added.length ? `${added.length}줄을 표에 넣었어요.` : '표에 넣은 줄이 없어요.') +
+      (need ? ` ${need}줄은 빨간 칸을 확인해 주세요.` : added.length ? ' 빈 칸은 없습니다.' : '') +
+      (skipped ? ` ${skipped}줄은 구분(지출/수입)이 없거나 내용이 비어 건너뛰었어요.` : '');
+    out.hidden = false;
+    $('#bulkMsg').hidden = true;
+  });
+
+  $('#bulkSave').addEventListener('click', saveBulk);
+  $('#bulkClear').addEventListener('click', () => {
+    if (bulk.some((r) => !bulkEmpty(r)) && !confirm('적어 둔 줄을 모두 지울까요?')) return;
+    bulk = [];
+    $('#bulkMsg').hidden = true;
+    renderBulk();
+  });
+
+  // ---------- 화면 전환 (글로벌 메뉴) ----------
+  let view = 'dash';
+  const VIEW_NAMES = { ledger: '내역 관리', stats: '월별 통계', dash: '대시보드', bulk: '일괄 추가', cal: '달력' };
+  function refresh() {
+    if (view === 'stats') renderStats();
+    else if (view === 'dash') renderTrend();
+    else if (view === 'bulk') renderBulk();
+    else if (view === 'cal') renderCalView();
+    else renderLedger();
+  }
+  function setView(v) {
+    view = VIEW_NAMES[v] ? v : 'dash'; // 주소에 화면이 없으면 대시보드부터
+    $('#viewLedger').hidden = view !== 'ledger';
+    $('#viewStats').hidden = view !== 'stats';
+    $('#viewDash').hidden = view !== 'dash';
+    $('#viewBulk').hidden = view !== 'bulk';
+    $('#viewCal').hidden = view !== 'cal';
+    document.querySelectorAll('.gnb a').forEach((a) => {
+      const on = a.dataset.view === view;
+      a.classList.toggle('on', on);
+      if (on) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
+    document.title = `${VIEW_NAMES[view]} · 가계부`;
+    refresh();
+  }
+  window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
+
+  // ---------- 토스트 ----------
+  let toastTimer;
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+  }
+
+  // ---------- 시작 ----------
+  renderForm();
+  setView(location.hash.slice(1));
+  if (view === 'ledger') el.amount.focus();
+})();
