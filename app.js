@@ -1076,8 +1076,11 @@
     const ym = `${y}-${pad(m + 1)}`;
     return db.entries.filter((e) => e.at.startsWith(ym));
   };
-  // 합계 제외(skip)를 켠 내역은 어떤 합계에도 넣지 않는다
-  const sumOf = (list, type) => list.reduce((acc, e) => (e.type === type && !e.skip ? acc + e.amount : acc), 0);
+  // 합계 제외(skip)를 켠 내역은 합계에 넣지 않는다. 내역 자체는 어느 목록에서도 빠지지 않는다.
+  // 달력과 월별 통계는 화면 위의 '합계 제외 내역 포함' 스위치(withSkip)를 켜면 그 금액까지 더해서 보여준다.
+  let withSkip = false;
+  const counts = (e) => withSkip || !e.skip;
+  const sumOf = (list, type, all = false) => list.reduce((acc, e) => (e.type === type && (all || !e.skip) ? acc + e.amount : acc), 0);
   const signed = (n) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${won(Math.abs(n))}원`;
   const pct = (part, whole) => (whole ? `${Math.round((part / whole) * 100)}%` : '');
   // 축 눈금용 짧은 표기: 1,200,000 → 120만
@@ -1096,21 +1099,23 @@
     const cur = monthEntries(viewY, viewM);
     const pd = new Date(viewY, viewM - 1, 1);
     const prev = monthEntries(pd.getFullYear(), pd.getMonth());
-    const inc = sumOf(cur, 'income');
-    const exp = sumOf(cur, 'expense');
-    const fixed = cur.reduce((acc, e) => (e.type === 'expense' && e.fixed && !e.skip ? acc + e.amount : acc), 0);
+    const inc = sumOf(cur, 'income', withSkip);
+    const exp = sumOf(cur, 'expense', withSkip);
+    const fixed = cur.reduce((acc, e) => (e.type === 'expense' && e.fixed && counts(e) ? acc + e.amount : acc), 0);
     const vsPrev = (now, before) => `지난달보다 ${signed(now - before)}`;
     const tile = (k, v, sub, cls = '') =>
       `<div class="sum-card kpi"><div class="k">${k}</div><div class="v ${cls}">${v}</div><div class="sub">${sub}</div></div>`;
     $('#kpis').innerHTML =
-      tile('수입', `${inc ? '+' : ''}${won(inc)}원`, vsPrev(inc, sumOf(prev, 'income')), 'income') +
-      tile('지출', `${exp ? '-' : ''}${won(exp)}원`, vsPrev(exp, sumOf(prev, 'expense'))) +
+      tile('수입', `${inc ? '+' : ''}${won(inc)}원`, vsPrev(inc, sumOf(prev, 'income', withSkip)), 'income') +
+      tile('지출', `${exp ? '-' : ''}${won(exp)}원`, vsPrev(exp, sumOf(prev, 'expense', withSkip))) +
       tile('합계', signed(inc - exp).replace('+', ''), `수입 − 지출`) +
       tile('고정지출', `${won(fixed)}원`, exp ? `지출의 ${pct(fixed, exp)}` : '지출 없음');
 
     // --- 카테고리별 / 수단별 (고른 종류만)
-    const typed = cur.filter((e) => e.type === statsType && !e.skip);
-    const whole = sumOf(cur, statsType);
+    // 합계 제외 내역도 묶음에는 들어가되(눌러서 내역을 볼 수 있게) 금액은 0으로 친다
+    const typed = cur.filter((e) => e.type === statsType);
+    const amt = (e) => (counts(e) ? e.amount : 0);
+    const whole = sumOf(cur, statsType, withSkip);
     const catById = new Map(db.cats.map((c) => [c.id, c]));
     $('#catTitle').textContent = `카테고리별 ${typeName}`;
     $('#catTotal').textContent = whole ? `${won(whole)}원` : '';
@@ -1128,16 +1133,16 @@
         const key = cat ? cat.id : '';
         if (!groups.has(key)) groups.set(key, { cat, total: 0, subs: new Map() });
         const g = groups.get(key);
-        g.total += e.amount;
+        g.total += amt(e);
         const sub = cat && cat.subs.find((x) => x.id === e.subId);
         const sk = sub ? sub.id : '';
-        g.subs.set(sk, { name: sub ? sub.name : '소분류 없음', total: (g.subs.get(sk) ? g.subs.get(sk).total : 0) + e.amount });
+        g.subs.set(sk, { name: sub ? sub.name : '소분류 없음', total: (g.subs.get(sk) ? g.subs.get(sk).total : 0) + amt(e) });
       }
       const sorted = [...groups.values()].sort((a, b) => b.total - a.total);
       const max = sorted[0].total;
       const DETAIL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>';
       const cells = (total) =>
-        `<span class="bar-track"><span class="bar" style="width:${(total / max) * 100}%"></span></span>` +
+        `<span class="bar-track"><span class="bar" style="width:${max ? (total / max) * 100 : 0}%"></span></span>` +
         `<span class="bar-val">${won(total)}원</span>` +
         `<span class="bar-pct">${pct(total, whole)}</span>`;
       $('#catBars').innerHTML = sorted
@@ -1176,7 +1181,7 @@
       for (const e of typed) {
         const p = list.find((x) => x.id === (statsType === 'expense' ? e.methodId : e.accountId));
         const key = p ? p.id : '';
-        pays.set(key, { id: key, name: p ? p.name : '미지정', total: (pays.get(key) ? pays.get(key).total : 0) + e.amount });
+        pays.set(key, { id: key, name: p ? p.name : '미지정', total: (pays.get(key) ? pays.get(key).total : 0) + amt(e) });
       }
       const paySorted = [...pays.values()].sort((a, b) => b.total - a.total);
       const payMax = paySorted[0].total;
@@ -1184,18 +1189,18 @@
         .map(
           (x) =>
             `<button type="button" class="bar-row" data-pay="${x.id}" title="내역 보기"><span class="bar-name">${esc(x.name)}</span>` +
-            `<span class="bar-track"><span class="bar" style="width:${(x.total / payMax) * 100}%"></span></span>` +
+            `<span class="bar-track"><span class="bar" style="width:${payMax ? (x.total / payMax) * 100 : 0}%"></span></span>` +
             `<span class="bar-val">${won(x.total)}원</span><span class="bar-pct">${pct(x.total, whole)}</span></button>`,
         )
         .join('');
     }
 
-    // --- 고정지출: 이 달에 고정지출로 표시한 내역만, 금액 큰 순
+    // --- 고정지출: 이 달에 고정지출로 표시한 내역만, 금액 큰 순 (합계 제외 내역도 제자리에 나오고, 합계에서만 빠진다)
     const fixedList = cur
-      .filter((e) => e.type === 'expense' && e.fixed && !e.skip)
+      .filter((e) => e.type === 'expense' && e.fixed)
       .sort((a, b) => b.amount - a.amount || (a.at < b.at ? -1 : 1));
     $('#fixedCard').hidden = statsType !== 'expense';
-    $('#fixedTotal').textContent = fixedList.length ? `${won(fixed)}원 (${fixedList.length}건)` : '';
+    $('#fixedTotal').textContent = fixedList.length ? `${won(fixed)}원 (${fixedList.filter(counts).length}건)` : '';
     const smallRow = (e) => {
       const cat = catById.get(e.catId);
       const sub = cat && cat.subs.find((x) => x.id === e.subId);
@@ -1203,9 +1208,10 @@
       const meta =
         (e.payee ? `<span class="tag payee">${esc(e.payee)}</span>` : '') +
         (cat ? `<span class="tag cat">${esc(cat.name)}${sub ? ` · ${esc(sub.name)}` : ''}</span>` : '') +
-        (pay ? `<span class="tag pay">${esc(pay)}</span>` : '');
+        (pay ? `<span class="tag pay">${esc(pay)}</span>` : '') +
+        (e.skip ? SKIP_TAG : '');
       return (
-        `<div class="f-row"><span class="f-date">${fromISO(e.at).getDate()}일</span>` +
+        `<div class="f-row ${e.skip ? 'skipped' : ''}"><span class="f-date">${fromISO(e.at).getDate()}일</span>` +
         `<span class="row-main"><span class="row-title ${e.memo ? '' : 'none'}">${e.memo ? esc(e.memo) : '내역 없음'}</span>` +
         (meta ? `<span class="row-meta">${meta}</span>` : '') +
         `</span><span class="row-amt">${won(e.amount)}원</span>${skipBtn(e)}</div>`
@@ -1215,22 +1221,12 @@
       ? fixedList.map(smallRow).join('')
       : `<p class="stats-empty">이 달에는 고정지출이 없어요.</p>`;
 
-    // --- 합계 제외: 이 달에 합계에서 뺀 내역 (보고 있는 종류만). 여기서 다시 넣을 수 있다. 없으면 카드를 숨긴다.
-    const skipList = cur
-      .filter((e) => e.type === statsType && e.skip)
-      .sort((a, b) => b.amount - a.amount || (a.at < b.at ? -1 : 1));
-    $('#skipCard').hidden = !skipList.length;
-    $('#skipTotal').textContent = skipList.length
-      ? `${won(skipList.reduce((acc, e) => acc + e.amount, 0))}원 (${skipList.length}건)`
-      : '';
-    $('#skipList').innerHTML = skipList.map(smallRow).join('');
-
     // --- TOP 5 거래처 / 내역: 금액 순, 금액(건수)
     const top5 = (field, target) => {
       const map = new Map();
       for (const e of typed) {
         const name = e[field];
-        if (!name) continue;
+        if (!name || !counts(e)) continue;
         const x = map.get(name) || { name, total: 0, count: 0 };
         x.total += e.amount;
         x.count += 1;
@@ -1265,7 +1261,7 @@
     $('#entryModal').showModal();
     $('#modalBody').scrollTop = 0;
   }
-  // 합계 제외 내역도 목록에는 흐리게 남기되(여기서 다시 넣을 수 있게), 건수와 합계에는 넣지 않는다.
+  // 합계 제외 내역도 목록에 그대로 나온다. 건수와 합계에는 '합계 제외 내역 포함'을 켰을 때만 들어간다.
   function renderEntriesModal() {
     const { title, match, groupOf } = modalArgs;
     const catById = new Map(db.cats.map((c) => [c.id, c]));
@@ -1276,8 +1272,8 @@
 
     const typeName = statsType === 'expense' ? '지출' : '수입';
     $('#modalTitle').textContent = title;
-    const counted = list.filter((e) => !e.skip);
-    const amountOf = (items) => items.reduce((acc, e) => (e.skip ? acc : acc + e.amount), 0);
+    const counted = list.filter(counts);
+    const amountOf = (items) => items.reduce((acc, e) => (counts(e) ? acc + e.amount : acc), 0);
     $('#modalSub').textContent =
       `${viewY}년 ${viewM + 1}월 ${typeName} · ${counted.length}건 · ${won(amountOf(list))}원` +
       (counted.length < list.length ? ` · 합계 제외 ${list.length - counted.length}건` : '');
@@ -1312,7 +1308,7 @@
         const g = groupOf(e, catById);
         if (!groups.has(g.key)) groups.set(g.key, { label: g.label, total: 0, count: 0, items: [] });
         const x = groups.get(g.key);
-        if (!e.skip) { x.total += e.amount; x.count += 1; }
+        if (counts(e)) { x.total += e.amount; x.count += 1; }
         x.items.push(e);
       }
       $('#modalBody').innerHTML = [...groups.values()]
@@ -1389,29 +1385,36 @@
   });
 
   // ---------- 대시보드 ----------
-  // 이번 달까지 최근 6개월 수입/지출 막대 + 같은 값을 담은 표
+  // 이번 달까지 최근 6개월 수입/지출 막대 + 같은 값을 담은 표.
+  // 합계 제외한 금액은 합계에 넣지 않고, 각 기둥 위에 점선 칸으로 따로 얹어 함께 보여준다.
   function renderTrend() {
     const today = new Date();
     const months = [];
     for (let i = 5; i >= 0; i--) {
       const d = new Date(today.getFullYear(), today.getMonth() - i, 1);
       const list = monthEntries(d.getFullYear(), d.getMonth());
-      months.push({ y: d.getFullYear(), m: d.getMonth(), inc: sumOf(list, 'income'), exp: sumOf(list, 'expense') });
+      const inc = sumOf(list, 'income');
+      const exp = sumOf(list, 'expense');
+      months.push({
+        y: d.getFullYear(), m: d.getMonth(), inc, exp,
+        incSkip: sumOf(list, 'income', true) - inc, expSkip: sumOf(list, 'expense', true) - exp,
+      });
     }
     const label = (x) => `${x.y !== today.getFullYear() ? `${String(x.y).slice(2)}년 ` : ''}${x.m + 1}월`;
 
+    const skipNote = (v) => (v ? `<small>제외 ${won(v)}</small>` : '');
     $('#trendTable').innerHTML =
       `<thead><tr><th scope="col">월</th><th scope="col">수입</th><th scope="col">지출</th><th scope="col">합계</th></tr></thead><tbody>` +
       months
         .map(
           (x, i) =>
-            `<tr class="${i === 5 ? 'cur' : ''}"><th scope="row">${label(x)}</th><td>${won(x.inc)}</td><td>${won(x.exp)}</td><td>${signed(x.inc - x.exp).replace(/[+원]/g, '')}</td></tr>`,
+            `<tr class="${i === 5 ? 'cur' : ''}"><th scope="row">${label(x)}</th><td>${won(x.inc)}${skipNote(x.incSkip)}</td><td>${won(x.exp)}${skipNote(x.expSkip)}</td><td>${signed(x.inc - x.exp).replace(/[+원]/g, '')}</td></tr>`,
         )
         .join('') +
       `</tbody>`;
 
     const box = $('#trendChart');
-    const top = Math.max(...months.map((x) => Math.max(x.inc, x.exp)));
+    const top = Math.max(...months.map((x) => Math.max(x.inc + x.incSkip, x.exp + x.expSkip)));
     if (!top) {
       box.innerHTML = `<p class="stats-empty">최근 6개월 내역이 없어요.</p>`;
       return;
@@ -1439,6 +1442,14 @@
       return `<path class="col ${cls}" d="M${x},${T + ph}V${yy + r}Q${x},${yy} ${x + r},${yy}H${x + cw - r}Q${x + cw},${yy} ${x + cw},${yy + r}V${T + ph}Z"/>`;
     };
 
+    // 합계 제외 금액: 기둥 바로 위에 점선 테두리 칸 (너무 작아도 보이게 최소 3px)
+    const skipCol = (x, base, v, cls) => {
+      if (!v) return '';
+      const y1 = y(base) - (base ? 2 : 0);
+      const y0 = Math.min(y(base + v), y1 - 3);
+      return `<rect class="col skip ${cls}" x="${x + 0.5}" y="${y0}" width="${cw - 1}" height="${y1 - y0}" rx="2"/>`;
+    };
+
     let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="최근 6개월 수입·지출">`;
     for (let v = 0; v <= yMax + step / 2; v += step) {
       svg += `<line class="grid ${v === 0 ? 'base' : ''}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/>`;
@@ -1448,8 +1459,9 @@
       const x0 = L + i * bw;
       const c = x0 + bw / 2;
       // 달 전체가 hover/포커스 대상. 막대는 그 위에 그리되 포인터는 통과시킨다.
-      svg += `<rect class="hit" x="${x0}" y="${T}" width="${bw}" height="${ph}" rx="6" tabindex="0" role="button" data-i="${i}" aria-label="${x.y}년 ${x.m + 1}월: 수입 ${won(x.inc)}원, 지출 ${won(x.exp)}원. 누르면 이 달의 월별 통계로 이동"/>`;
+      svg += `<rect class="hit" x="${x0}" y="${T}" width="${bw}" height="${ph}" rx="6" tabindex="0" role="button" data-i="${i}" aria-label="${x.y}년 ${x.m + 1}월: 수입 ${won(x.inc)}원, 지출 ${won(x.exp)}원${x.incSkip || x.expSkip ? `, 합계 제외 수입 ${won(x.incSkip)}원, 합계 제외 지출 ${won(x.expSkip)}원` : ''}. 누르면 이 달의 월별 통계로 이동"/>`;
       svg += col(c - cw - 1, x.inc, 'income') + col(c + 1, x.exp, 'expense');
+      svg += skipCol(c - cw - 1, x.inc, x.incSkip, 'income') + skipCol(c + 1, x.exp, x.expSkip, 'expense');
       svg += `<text class="xlab ${i === 5 ? 'cur' : ''}" x="${c}" y="${H - 9}" text-anchor="middle">${label(x)}</text>`;
     });
     box.innerHTML = svg + `</svg><div class="tip" hidden></div>`;
@@ -1461,7 +1473,9 @@
         `<div class="tip-title">${x.y}년 ${x.m + 1}월</div>` +
         `<div class="tip-row"><i class="key income"></i><span>수입</span><strong>${won(x.inc)}원</strong></div>` +
         `<div class="tip-row"><i class="key expense"></i><span>지출</span><strong>${won(x.exp)}원</strong></div>` +
-        `<div class="tip-row sum"><i></i><span>합계</span><strong>${signed(x.inc - x.exp).replace('+', '')}</strong></div>`;
+        `<div class="tip-row sum"><i></i><span>합계</span><strong>${signed(x.inc - x.exp).replace('+', '')}</strong></div>` +
+        (x.incSkip ? `<div class="tip-row"><i class="key skip income"></i><span>제외한 수입</span><strong>${won(x.incSkip)}원</strong></div>` : '') +
+        (x.expSkip ? `<div class="tip-row"><i class="key skip expense"></i><span>제외한 지출</span><strong>${won(x.expSkip)}원</strong></div>` : '');
       tip.hidden = false;
       // 가리키는 달의 막대를 덮지 않게 옆에 띄운다 (오른쪽에 자리가 없으면 왼쪽)
       const x0 = L + Number(hit.dataset.i) * bw;
@@ -1523,13 +1537,13 @@
     for (const e of list) {
       const k = e.at.slice(0, 10);
       const o = byDay.get(k) || { inc: 0, exp: 0 };
-      if (e.skip) { /* 합계 제외: 그날 내역 목록에는 나오지만 금액은 더하지 않는다 */ }
+      if (!counts(e)) { /* 합계 제외: 그날 내역 목록에는 나오지만 금액은 더하지 않는다 */ }
       else if (e.type === 'income') o.inc += e.amount;
       else o.exp += e.amount;
       byDay.set(k, o);
     }
-    const inc = sumOf(list, 'income');
-    const exp = sumOf(list, 'expense');
+    const inc = sumOf(list, 'income', withSkip);
+    const exp = sumOf(list, 'expense', withSkip);
     $('#calSum').innerHTML = `<span class="inc">수입 ${inc ? '+' : ''}${won(inc)}원</span><span>지출 ${exp ? '-' : ''}${won(exp)}원</span>`;
 
     const today = toISO(new Date()).slice(0, 10);
@@ -2135,6 +2149,7 @@
 
   // ---------- 합계 제외 켜고 끄기 ----------
   // 내역이 보이는 모든 곳(내역 관리 · 달력 · 월별 통계와 그 내역 창)의 줄 끝 버튼이 여기로 온다.
+  // 켜도 내역은 어디서도 사라지지 않고, 줄에 점선 테두리가 생기며 합계에서만 빠진다.
   function toggleSkip(id) {
     const e = db.entries.find((x) => x.id === id);
     if (!e) return;
@@ -2160,6 +2175,15 @@
     const b = e.target.closest('[data-skip]');
     if (b) toggleSkip(b.dataset.skip);
   });
+  // 달력 · 월별 통계 위의 '합계 제외 내역 포함' 스위치. 두 화면이 같은 값을 쓴다.
+  const withSkipEls = [...document.querySelectorAll('.with-skip')];
+  withSkipEls.forEach((c) =>
+    c.addEventListener('change', () => {
+      withSkip = c.checked;
+      withSkipEls.forEach((x) => { x.checked = withSkip; });
+      refresh();
+    }),
+  );
 
   // ---------- 토스트 ----------
   let toastTimer;
