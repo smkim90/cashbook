@@ -107,6 +107,13 @@
               <input type="checkbox" id="fixed">
               <span class="switch" aria-hidden="true"></span>
             </label>
+
+            <!-- 켜면 이 내역은 목록에는 남지만 수입·지출 합계와 통계에 들어가지 않는다 -->
+            <label class="card row-card switch-row skip-row" id="skipRow" title="켜면 목록에는 남지만 수입·지출 합계와 통계에 넣지 않습니다">
+              <span class="label k-skip">합계 제외</span>
+              <input type="checkbox" id="skip">
+              <span class="switch" aria-hidden="true"></span>
+            </label>
           </div>
 
           <!-- 오른쪽: 날짜 · 시간, 그 아래 저장 -->
@@ -171,6 +178,11 @@
         <section class="scard" id="fixedCard">
           <h2><span class="label k-fixed">고정지출</span><span class="scard-total" id="fixedTotal"></span></h2>
           <div class="fixed-list" id="fixedList"></div>
+        </section>
+        <!-- 이 달에 합계에서 뺀 내역 (있을 때만 표시). 줄 끝 버튼으로 다시 넣는다 -->
+        <section class="scard" id="skipCard" hidden>
+          <h2><span class="label k-skip">합계 제외</span><span class="scard-total" id="skipTotal"></span></h2>
+          <div class="fixed-list" id="skipList"></div>
         </section>
       </div>
     </div>
@@ -274,6 +286,7 @@
             <th style="width:136px" scope="col">카테고리 소</th>
             <th style="width:150px" scope="col">수단 · 계좌</th>
             <th class="b-chk" scope="col">고정</th>
+            <th class="b-chk" scope="col" title="합계 제외: 수입·지출 합계와 통계에 넣지 않음">제외</th>
             <th class="b-del" scope="col"><span class="sr-only">줄 삭제</span></th>
           </tr>
         </thead>

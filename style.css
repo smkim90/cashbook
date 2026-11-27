@@ -49,6 +49,9 @@
   --fixed: #fcd34d;
   --fixed-weak: rgba(251, 191, 36, 0.16);
   --fixed-solid: #f59e0b;
+  --skip: #c3c9d1;              /* 합계 제외 */
+  --skip-weak: rgba(154, 164, 176, 0.2);
+  --skip-solid: #8492a3;
 
   /* 차트 (어두운 바탕 기준으로 검증한 값) */
   --viz-bar: #3987e5;      /* 순위 막대 */
@@ -519,6 +522,33 @@ button { cursor: pointer; }
 }
 .row-amt.income { color: var(--brand); }
 
+/* 합계 제외: 줄 끝의 켜고 끄기 버튼, 켠 내역은 흐리게 + 금액에 취소선 */
+.tag.skip { color: var(--skip); background: var(--skip-weak); }
+.skip-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.4;
+  transition: opacity 0.15s, background-color 0.15s, color 0.15s;
+}
+.skip-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.skip-btn:hover, .skip-btn:focus-visible { opacity: 1; background: var(--fill); color: var(--text); }
+.skip-btn[aria-pressed="true"] { opacity: 1; background: var(--skip-weak); color: var(--text); }
+.skip-btn[aria-pressed="true"]:hover { background: var(--fill); }
+.skipped .row-title { color: var(--muted); font-weight: 500; }
+.skipped .row-amt, .skipped .row-amt.income { color: var(--muted); font-weight: 500; text-decoration: line-through; }
+.skipped .row-emoji { opacity: 0.45; }
+/* 줄 전체가 버튼인 목록(내역 관리 · 달력)은 버튼 안에 버튼을 넣을 수 없어 줄 위에 겹쳐 놓는다 */
+.row-wrap { position: relative; }
+.row-wrap > .row { padding-right: 58px; }
+.row-wrap > .skip-btn { position: absolute; top: 50%; right: 18px; transform: translateY(-50%); }
+
 @keyframes flash {
   from { background: var(--brand-line); }
   to { background: transparent; }
@@ -593,7 +623,7 @@ button { cursor: pointer; }
 
 .label { font-size: 13px; font-weight: 700; color: var(--text-2); }
 /* 내역 칩과 같은 색으로 항목 표시 */
-.label.k-cat::before, .label.k-pay::before, .label.k-fixed::before, .label.k-payee::before {
+.label.k-cat::before, .label.k-pay::before, .label.k-fixed::before, .label.k-skip::before, .label.k-payee::before {
   content: "";
   display: inline-block;
   width: 8px;
@@ -604,6 +634,7 @@ button { cursor: pointer; }
 }
 .label.k-pay::before { background: var(--pay); }
 .label.k-fixed::before { background: var(--fixed-solid); }
+.label.k-skip::before { background: var(--skip-solid); }
 .label.k-payee::before { background: var(--payee); }
 
 .amount-box { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; }
@@ -831,6 +862,7 @@ p.hint { margin: 6px 0 0; }
   transition: transform 0.15s;
 }
 .switch-row input:checked + .switch { background: var(--fixed-solid); }
+.skip-row input:checked + .switch { background: var(--skip-solid); }
 .switch-row input:checked + .switch::after { transform: translateX(18px); }
 .switch-row input:focus-visible + .switch { outline: 2px solid var(--brand); outline-offset: 2px; }
 
@@ -1116,7 +1148,9 @@ button.bar-row { cursor: pointer; font: inherit; color: inherit; }
   text-align: center;
 }
 .calv-row { padding: 8px; margin: 0 -8px; width: calc(100% + 16px); border-radius: 8px; }
-.calv-row + .calv-row { border-top: 1px solid var(--line-2); }
+.row-wrap + .row-wrap > .calv-row { border-top: 1px solid var(--line-2); }
+.row-wrap > .calv-row { padding-right: 40px; }
+.row-wrap > .calv-row + .skip-btn { right: 0; }
 .calv-row .row-time { width: 40px; }
 @media (max-width: 980px) {
   .calv-grid { grid-template-columns: 1fr; }

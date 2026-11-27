@@ -19,6 +19,12 @@
   const CHEV_R = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
 
   const $ = (sel, root = document) => root.querySelector(sel);
+  // 합계 제외 켜고 끄기 버튼. 내역이 보이는 곳마다 줄 끝에 붙인다 (누르면 맨 아래 toggleSkip이 받는다).
+  const SKIP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M6 18L18 6"/></svg>';
+  const skipBtn = (e) =>
+    `<button type="button" class="skip-btn" data-skip="${e.id}" aria-pressed="${!!e.skip}" aria-label="합계 제외" ` +
+    `title="${e.skip ? '합계에서 제외한 내역 · 누르면 다시 넣기' : '합계에서 제외'}">${SKIP_ICON}</button>`;
+  const SKIP_TAG = '<span class="tag skip">합계 제외</span>';
   const pad = (n) => String(n).padStart(2, '0');
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const won = (n) => n.toLocaleString('ko-KR');
@@ -49,7 +55,7 @@
   // methods:  [{ id, name }]   지출 수단
   // accounts: [{ id, name }]   수입 계좌
   // entries:  [{ id, type, amount, memo (내역), payee (거래처), at: 'YYYY-MM-DDTHH:mm', catId, subId,
-  //              methodId, fixed (지출) | accountId (수입) }]
+  //              methodId, fixed (지출) | accountId (수입), skip (합계 제외, 켰을 때만 true로 들어 있다) }]
   //
   // 데이터는 서버에 있다 (store.js → server.py). 시작할 때 받아 온 것을 그대로 쓰고,
   // 바꿀 때마다 직전과 달라진 점만 한 묶음으로 서버에 보낸다. 서버가 그 묶음을 변경 기록에 남긴다.
@@ -151,6 +157,7 @@
     mm: $('#mm'),
     memo: $('#memo'),
     fixed: $('#fixed'),
+    skip: $('#skip'),
     groups: $('#groups'),
     list: $('#list'),
   };
@@ -765,6 +772,7 @@
     el.payee.value = '';
     el.memo.value = '';
     el.fixed.checked = false;
+    el.skip.checked = false;
     clearErrors();
     ui.editor = null;
     ui.edit = { cat: false, sub: false, pay: false };
@@ -786,6 +794,7 @@
     el.payee.value = e.payee || '';
     el.memo.value = e.memo || '';
     el.fixed.checked = !!e.fixed;
+    el.skip.checked = !!e.skip;
     clearErrors();
     ui.editor = null;
     ui.edit = { cat: false, sub: false, pay: false };
@@ -859,6 +868,7 @@
     } else {
       entry.accountId = f.payId;
     }
+    if (el.skip.checked) entry.skip = true;
 
     const idx = db.entries.findIndex((x) => x.id === entry.id);
     if (idx >= 0) db.entries[idx] = entry;
@@ -905,7 +915,7 @@
     const matches = (e) => {
       const cat = catById.get(e.catId);
       const sub = cat && cat.subs.find((x) => x.id === e.subId);
-      const text = [e.memo, e.payee, cat && cat.name, sub && sub.name, payOf(e), e.fixed ? '고정지출' : '']
+      const text = [e.memo, e.payee, cat && cat.name, sub && sub.name, payOf(e), e.fixed ? '고정지출' : '', e.skip ? '합계 제외' : '']
         .filter(Boolean)
         .join('\n');
       const jamo = toJamo(text);
@@ -920,7 +930,7 @@
     const ym = `${viewY}-${pad(viewM + 1)}`;
     const month = searching ? db.entries.filter(matches) : db.entries.filter((e) => e.at.startsWith(ym));
     $('.ledger').classList.toggle('searching', searching);
-    const total = (list, type) => list.reduce((s, e) => (e.type === type ? s + e.amount : s), 0);
+    const total = sumOf; // 합계 제외 내역은 빼고 더한다
 
     // 최신이 위. 날짜·시간이 같으면 나중에 등록한 것(목록 뒤쪽)이 위로 온다.
     const order = new Map(db.entries.map((e, i) => [e.id, i]));
@@ -973,12 +983,14 @@
           (e.payee ? `<span class="tag payee">${esc(e.payee)}</span>` : '') +
           (cat ? `<span class="tag cat">${esc(cat.name)}${sub ? ` · ${esc(sub.name)}` : ''}</span>` : '') +
           (pay ? `<span class="tag pay">${esc(pay)}</span>` : '') +
-          (e.fixed ? `<span class="tag fixed">고정지출</span>` : '');
+          (e.fixed ? `<span class="tag fixed">고정지출</span>` : '') +
+          (e.skip ? SKIP_TAG : '');
         const title = e.memo
           ? `<span class="row-title">${esc(e.memo)}</span>`
           : `<span class="row-title none">내역 없음</span>`;
         const sign = e.type === 'income' ? '+' : '-';
         h +=
+          `<div class="row-wrap ${e.skip ? 'skipped' : ''}">` +
           `<button type="button" class="row ${e.id === f.id ? 'selected' : ''}" data-id="${e.id}">` +
           `<span class="row-time">${samePrev ? '' : e.at.slice(11)}</span>` +
           (cat
@@ -989,7 +1001,9 @@
           (meta ? `<span class="row-meta">${meta}</span>` : '') +
           `</span>` +
           `<span class="row-amt ${e.type}">${sign}${won(e.amount)}원</span>` +
-          `</button>`;
+          `</button>` +
+          skipBtn(e) +
+          `</div>`;
       }
       h += `</div>`;
     }
@@ -1062,7 +1076,8 @@
     const ym = `${y}-${pad(m + 1)}`;
     return db.entries.filter((e) => e.at.startsWith(ym));
   };
-  const sumOf = (list, type) => list.reduce((acc, e) => (e.type === type ? acc + e.amount : acc), 0);
+  // 합계 제외(skip)를 켠 내역은 어떤 합계에도 넣지 않는다
+  const sumOf = (list, type) => list.reduce((acc, e) => (e.type === type && !e.skip ? acc + e.amount : acc), 0);
   const signed = (n) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${won(Math.abs(n))}원`;
   const pct = (part, whole) => (whole ? `${Math.round((part / whole) * 100)}%` : '');
   // 축 눈금용 짧은 표기: 1,200,000 → 120만
@@ -1083,7 +1098,7 @@
     const prev = monthEntries(pd.getFullYear(), pd.getMonth());
     const inc = sumOf(cur, 'income');
     const exp = sumOf(cur, 'expense');
-    const fixed = cur.reduce((acc, e) => (e.type === 'expense' && e.fixed ? acc + e.amount : acc), 0);
+    const fixed = cur.reduce((acc, e) => (e.type === 'expense' && e.fixed && !e.skip ? acc + e.amount : acc), 0);
     const vsPrev = (now, before) => `지난달보다 ${signed(now - before)}`;
     const tile = (k, v, sub, cls = '') =>
       `<div class="sum-card kpi"><div class="k">${k}</div><div class="v ${cls}">${v}</div><div class="sub">${sub}</div></div>`;
@@ -1094,7 +1109,7 @@
       tile('고정지출', `${won(fixed)}원`, exp ? `지출의 ${pct(fixed, exp)}` : '지출 없음');
 
     // --- 카테고리별 / 수단별 (고른 종류만)
-    const typed = cur.filter((e) => e.type === statsType);
+    const typed = cur.filter((e) => e.type === statsType && !e.skip);
     const whole = sumOf(cur, statsType);
     const catById = new Map(db.cats.map((c) => [c.id, c]));
     $('#catTitle').textContent = `카테고리별 ${typeName}`;
@@ -1177,29 +1192,38 @@
 
     // --- 고정지출: 이 달에 고정지출로 표시한 내역만, 금액 큰 순
     const fixedList = cur
-      .filter((e) => e.type === 'expense' && e.fixed)
+      .filter((e) => e.type === 'expense' && e.fixed && !e.skip)
       .sort((a, b) => b.amount - a.amount || (a.at < b.at ? -1 : 1));
     $('#fixedCard').hidden = statsType !== 'expense';
     $('#fixedTotal').textContent = fixedList.length ? `${won(fixed)}원 (${fixedList.length}건)` : '';
+    const smallRow = (e) => {
+      const cat = catById.get(e.catId);
+      const sub = cat && cat.subs.find((x) => x.id === e.subId);
+      const pay = ((e.type === 'expense' ? db.methods : db.accounts).find((x) => x.id === (e.type === 'expense' ? e.methodId : e.accountId)) || {}).name;
+      const meta =
+        (e.payee ? `<span class="tag payee">${esc(e.payee)}</span>` : '') +
+        (cat ? `<span class="tag cat">${esc(cat.name)}${sub ? ` · ${esc(sub.name)}` : ''}</span>` : '') +
+        (pay ? `<span class="tag pay">${esc(pay)}</span>` : '');
+      return (
+        `<div class="f-row"><span class="f-date">${fromISO(e.at).getDate()}일</span>` +
+        `<span class="row-main"><span class="row-title ${e.memo ? '' : 'none'}">${e.memo ? esc(e.memo) : '내역 없음'}</span>` +
+        (meta ? `<span class="row-meta">${meta}</span>` : '') +
+        `</span><span class="row-amt">${won(e.amount)}원</span>${skipBtn(e)}</div>`
+      );
+    };
     $('#fixedList').innerHTML = fixedList.length
-      ? fixedList
-          .map((e) => {
-            const cat = catById.get(e.catId);
-            const sub = cat && cat.subs.find((x) => x.id === e.subId);
-            const pay = (db.methods.find((x) => x.id === e.methodId) || {}).name;
-            const meta =
-              (e.payee ? `<span class="tag payee">${esc(e.payee)}</span>` : '') +
-              (cat ? `<span class="tag cat">${esc(cat.name)}${sub ? ` · ${esc(sub.name)}` : ''}</span>` : '') +
-              (pay ? `<span class="tag pay">${esc(pay)}</span>` : '');
-            return (
-              `<div class="f-row"><span class="f-date">${fromISO(e.at).getDate()}일</span>` +
-              `<span class="row-main"><span class="row-title ${e.memo ? '' : 'none'}">${e.memo ? esc(e.memo) : '내역 없음'}</span>` +
-              (meta ? `<span class="row-meta">${meta}</span>` : '') +
-              `</span><span class="row-amt">${won(e.amount)}원</span></div>`
-            );
-          })
-          .join('')
+      ? fixedList.map(smallRow).join('')
       : `<p class="stats-empty">이 달에는 고정지출이 없어요.</p>`;
+
+    // --- 합계 제외: 이 달에 합계에서 뺀 내역 (보고 있는 종류만). 여기서 다시 넣을 수 있다. 없으면 카드를 숨긴다.
+    const skipList = cur
+      .filter((e) => e.type === statsType && e.skip)
+      .sort((a, b) => b.amount - a.amount || (a.at < b.at ? -1 : 1));
+    $('#skipCard').hidden = !skipList.length;
+    $('#skipTotal').textContent = skipList.length
+      ? `${won(skipList.reduce((acc, e) => acc + e.amount, 0))}원 (${skipList.length}건)`
+      : '';
+    $('#skipList').innerHTML = skipList.map(smallRow).join('');
 
     // --- TOP 5 거래처 / 내역: 금액 순, 금액(건수)
     const top5 = (field, target) => {
@@ -1234,7 +1258,16 @@
   // 월별 통계에서 고른 조건(카테고리·수단·거래처·내역)에 맞는 이 달 내역을 모달로 보여준다.
   // 보고 있는 달, 지출/수입 전환을 그대로 따른다.
   // groupOf를 주면 그 기준(예: 소분류)으로 나눠 묶음마다 건수·합계·비중을 붙인다. 금액이 큰 묶음이 위.
+  let modalArgs = null; // 지금 떠 있는 모달의 조건 (합계 제외를 켜고 끈 뒤 다시 그릴 때 쓴다)
   function showEntriesModal(title, match, groupOf) {
+    modalArgs = { title, match, groupOf };
+    renderEntriesModal();
+    $('#entryModal').showModal();
+    $('#modalBody').scrollTop = 0;
+  }
+  // 합계 제외 내역도 목록에는 흐리게 남기되(여기서 다시 넣을 수 있게), 건수와 합계에는 넣지 않는다.
+  function renderEntriesModal() {
+    const { title, match, groupOf } = modalArgs;
     const catById = new Map(db.cats.map((c) => [c.id, c]));
     const order = new Map(db.entries.map((e, i) => [e.id, i]));
     const list = monthEntries(viewY, viewM)
@@ -1243,8 +1276,11 @@
 
     const typeName = statsType === 'expense' ? '지출' : '수입';
     $('#modalTitle').textContent = title;
+    const counted = list.filter((e) => !e.skip);
+    const amountOf = (items) => items.reduce((acc, e) => (e.skip ? acc : acc + e.amount), 0);
     $('#modalSub').textContent =
-      `${viewY}년 ${viewM + 1}월 ${typeName} · ${list.length}건 · ${won(list.reduce((acc, e) => acc + e.amount, 0))}원`;
+      `${viewY}년 ${viewM + 1}월 ${typeName} · ${counted.length}건 · ${won(amountOf(list))}원` +
+      (counted.length < list.length ? ` · 합계 제외 ${list.length - counted.length}건` : '');
 
     const sign = statsType === 'income' ? '+' : '-';
     const rowHtml = (e) => {
@@ -1256,25 +1292,27 @@
           (e.payee ? `<span class="tag payee">${esc(e.payee)}</span>` : '') +
           (cat && !groupOf ? `<span class="tag cat">${esc(cat.name)}${sub ? ` · ${esc(sub.name)}` : ''}</span>` : '') + // 묶어 볼 때는 머리줄이 분류를 말해 준다
           (pay ? `<span class="tag pay">${esc(pay)}</span>` : '') +
-          (e.fixed ? `<span class="tag fixed">고정지출</span>` : '');
+          (e.fixed ? `<span class="tag fixed">고정지출</span>` : '') +
+          (e.skip ? SKIP_TAG : '');
         return (
-          `<div class="m-row">` +
+          `<div class="m-row ${e.skip ? 'skipped' : ''}">` +
           `<span class="m-date">${d.getDate()}일 (${WD[d.getDay()]})<small>${e.at.slice(11)}</small></span>` +
           `<span class="row-main"><span class="row-title ${e.memo ? '' : 'none'}">${e.memo ? esc(e.memo) : '내역 없음'}</span>` +
           (meta ? `<span class="row-meta">${meta}</span>` : '') +
           `</span>` +
           `<span class="row-amt ${e.type}">${sign}${won(e.amount)}원</span>` +
+          skipBtn(e) +
           `</div>`
         );
     };
     if (groupOf) {
-      const whole = list.reduce((acc, e) => acc + e.amount, 0);
+      const whole = amountOf(list);
       const groups = new Map();
       for (const e of list) {
         const g = groupOf(e, catById);
-        if (!groups.has(g.key)) groups.set(g.key, { label: g.label, total: 0, items: [] });
+        if (!groups.has(g.key)) groups.set(g.key, { label: g.label, total: 0, count: 0, items: [] });
         const x = groups.get(g.key);
-        x.total += e.amount;
+        if (!e.skip) { x.total += e.amount; x.count += 1; }
         x.items.push(e);
       }
       $('#modalBody').innerHTML = [...groups.values()]
@@ -1282,7 +1320,7 @@
         .map(
           (g) =>
             `<section class="m-group"><h3><span>${esc(g.label)}</span>` +
-            `<span class="m-group-sum">${g.items.length}건 · ${won(g.total)}원 <small>${pct(g.total, whole)}</small></span></h3>` +
+            `<span class="m-group-sum">${g.count}건 · ${won(g.total)}원 <small>${pct(g.total, whole)}</small></span></h3>` +
             g.items.map(rowHtml).join('') +
             `</section>`,
         )
@@ -1290,8 +1328,6 @@
     } else {
       $('#modalBody').innerHTML = list.map(rowHtml).join('');
     }
-    $('#entryModal').showModal();
-    $('#modalBody').scrollTop = 0;
   }
 
   // 카테고리: subKey가 undefined면 대분류 전체, ''이면 소분류가 없는 내역
@@ -1487,7 +1523,8 @@
     for (const e of list) {
       const k = e.at.slice(0, 10);
       const o = byDay.get(k) || { inc: 0, exp: 0 };
-      if (e.type === 'income') o.inc += e.amount;
+      if (e.skip) { /* 합계 제외: 그날 내역 목록에는 나오지만 금액은 더하지 않는다 */ }
+      else if (e.type === 'income') o.inc += e.amount;
       else o.exp += e.amount;
       byDay.set(k, o);
     }
@@ -1557,14 +1594,18 @@
               (e.payee ? `<span class="tag payee">${esc(e.payee)}</span>` : '') +
               (cat ? `<span class="tag cat">${esc(cat.name)}${sub ? ` · ${esc(sub.name)}` : ''}</span>` : '') +
               (pay ? `<span class="tag pay">${esc(pay)}</span>` : '') +
-              (e.fixed ? `<span class="tag fixed">고정지출</span>` : '');
+              (e.fixed ? `<span class="tag fixed">고정지출</span>` : '') +
+              (e.skip ? SKIP_TAG : '');
             const sign = e.type === 'income' ? '+' : '-';
             return (
+              `<div class="row-wrap ${e.skip ? 'skipped' : ''}">` +
               `<button type="button" class="row calv-row" data-id="${e.id}" title="내역 관리에서 수정">` +
               `<span class="row-time">${e.at.slice(11)}</span>` +
               `<span class="row-main"><span class="row-title ${e.memo ? '' : 'none'}">${e.memo ? esc(e.memo) : '내역 없음'}</span>` +
               (meta ? `<span class="row-meta">${meta}</span>` : '') +
-              `</span><span class="row-amt ${e.type}">${sign}${won(e.amount)}원</span></button>`
+              `</span><span class="row-amt ${e.type}">${sign}${won(e.amount)}원</span></button>` +
+              skipBtn(e) +
+              `</div>`
             );
           })
           .join('')
@@ -1600,7 +1641,7 @@
       type: prev ? prev.type : 'expense',
       date: prev ? prev.date : n.slice(0, 10),
       time: prev ? prev.time : n.slice(11),
-      amount: '', memo: '', payee: '', catId: '', subId: '', payId: '', fixed: false, err: {},
+      amount: '', memo: '', payee: '', catId: '', subId: '', payId: '', fixed: false, skip: false, err: {},
     };
   };
   // 구분·날짜·시간은 기본값이라, 나머지가 비어 있으면 빈 줄로 본다
@@ -1620,6 +1661,7 @@
       `<td><select data-k="subId" aria-label="카테고리 소" required></select></td>` +
       `<td><select data-k="payId" aria-label="수단 또는 계좌" required></select></td>` +
       `<td class="b-chk"><input type="checkbox" data-k="fixed" aria-label="고정지출"></td>` +
+      `<td class="b-chk"><input type="checkbox" data-k="skip" aria-label="합계 제외"></td>` +
       `<td class="b-del"><button type="button" data-del aria-label="${i + 1}번 줄 삭제" tabindex="-1">×</button></td>` +
       `</tr>`
     );
@@ -1643,6 +1685,7 @@
     if (r.type !== 'expense') r.fixed = false;
     fx.disabled = r.type !== 'expense';
     fx.checked = r.fixed;
+    $('[data-k="skip"]', tr).checked = r.skip;
     $('[data-k="type"]', tr).value = r.type;
   }
 
@@ -1654,7 +1697,7 @@
 
   function bulkSummary() {
     const rows = bulk.filter((r) => !bulkEmpty(r));
-    const sum = (type) => rows.reduce((acc, r) => (r.type === type ? acc + (parseInt(r.amount.replace(/\D/g, ''), 10) || 0) : acc), 0);
+    const sum = (type) => rows.reduce((acc, r) => (r.type === type && !r.skip ? acc + (parseInt(r.amount.replace(/\D/g, ''), 10) || 0) : acc), 0);
     $('#bulkSum').textContent = rows.length ? `${rows.length}줄 · 지출 ${won(sum('expense'))}원 · 수입 ${won(sum('income'))}원` : '';
     bulkMarkDupes();
   }
@@ -1764,7 +1807,7 @@
     const r = bulk[Number(tr.dataset.i)];
     const k = ctl.dataset.k;
     if (k === 'amount') formatAmountInput(ctl);
-    r[k] = k === 'fixed' ? ctl.checked : ctl.value;
+    r[k] = k === 'fixed' || k === 'skip' ? ctl.checked : ctl.value;
     if (r.err[k]) {
       delete r.err[k];
       ctl.closest('td').classList.remove('bad');
@@ -1855,6 +1898,7 @@
       } else {
         entry.accountId = r.payId;
       }
+      if (r.skip) entry.skip = true;
       db.entries.push(entry);
     }
     save(`일괄 추가 ${rows.length}건`);
@@ -2088,6 +2132,34 @@
     refresh();
   }
   window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
+
+  // ---------- 합계 제외 켜고 끄기 ----------
+  // 내역이 보이는 모든 곳(내역 관리 · 달력 · 월별 통계와 그 내역 창)의 줄 끝 버튼이 여기로 온다.
+  function toggleSkip(id) {
+    const e = db.entries.find((x) => x.id === id);
+    if (!e) return;
+    if (e.skip) delete e.skip;
+    else e.skip = true;
+    save(e.skip ? '합계 제외' : '합계 제외 해제');
+    if (f.id === id) el.skip.checked = !!e.skip; // 수정 중인 내역이면 입력 폼의 스위치도 맞춘다
+    toast(e.skip ? '합계에서 제외했어요' : '합계에 다시 넣었어요');
+    const modal = $('#entryModal');
+    const body = $('#modalBody');
+    const top = body.scrollTop;
+    refresh();
+    if (modal.open) {
+      renderEntriesModal();
+      body.scrollTop = top;
+    }
+    // 다시 그린 뒤에도 방금 누른 버튼에 포커스를 둔다
+    // (같은 내역의 버튼이 가려진 다른 화면에도 남아 있을 수 있어, 지금 보이는 것을 고른다)
+    const again = [...(modal.open ? modal : document).querySelectorAll(`[data-skip="${id}"]`)].find((b) => b.offsetParent);
+    if (again) again.focus({ preventScroll: true });
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-skip]');
+    if (b) toggleSkip(b.dataset.skip);
+  });
 
   // ---------- 토스트 ----------
   let toastTimer;
