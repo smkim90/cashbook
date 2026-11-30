@@ -7,7 +7,24 @@
   <meta name="theme-color" content="#0e1115">
   <title>가계부</title>
   <!-- 주소에 시각을 붙여 항상 최신 파일을 받는다. 브라우저가 예전 파일을 기억해 옛 코드가 도는 것을 막는다. -->
-  <script>document.write('<link rel="stylesheet" href="style.css?v=' + Date.now() + '">');</script>
+  <!-- 처음 뜨는 시간을 줄이려고, 파일과 데이터를 하나씩 기다리지 않고 여기서 한꺼번에 받기 시작한다.
+       (로그인 여부·데이터는 auth.js·store.js가 CashbookBoot에서 꺼내 쓴다. 로그인 전이면 데이터 요청은 401로 끝난다.) -->
+  <script>
+    (function () {
+      var v = Date.now();
+      function get(path) {
+        return fetch(path, { cache: 'no-store' }).then(function (res) {
+          return res.json().then(function (body) { return { status: res.status, body: body }; });
+        }).catch(function () { return null; });
+      }
+      window.CashbookBoot = { v: v, status: get('/api/auth/status'), state: get('/api/state') };
+      var html = '<link rel="stylesheet" href="style.css?v=' + v + '">';
+      ['auth.js', 'history.js', 'store.js', 'app.js'].forEach(function (f) {
+        html += '<link rel="preload" as="script" href="' + f + '?v=' + v + '">';
+      });
+      document.write(html);
+    })();
+  </script>
   <noscript><link rel="stylesheet" href="style.css"></noscript>
 </head>
 <body>
@@ -324,10 +341,10 @@
 
   <div id="toast" role="status" aria-live="polite"></div>
   <script>
-    // 스크립트도 같은 이유로 시각을 붙여 불러온다.
+    // 스크립트도 같은 이유로 시각을 붙여 불러온다 (위에서 미리 받아 둔 것과 같은 주소).
     // 순서: 로그인(auth.js) → 서버에서 데이터 받기(store.js) → 가계부 본체(app.js)
     (function () {
-      var v = Date.now();
+      var v = window.CashbookBoot.v;
       function load(src, onload) {
         var s = document.createElement('script');
         s.src = src + '?v=' + v;
@@ -335,17 +352,16 @@
         if (onload) s.onload = onload;
         document.body.appendChild(s);
       }
-      load('auth.js', function () {
+      load('auth.js');
+      load('history.js');
+      load('store.js', function () {
         CashbookAuth.start(function () {
-          load('history.js');
-          load('store.js', function () {
-            CashbookStore.init().then(function () {
-              document.documentElement.classList.remove('locked');
-              load('app.js');
-            }, function (err) {
-              console.error(err);
-              CashbookAuth.message('데이터를 불러오지 못했습니다. 서버가 켜져 있는지 확인해 주세요.');
-            });
+          CashbookStore.init().then(function () {
+            document.documentElement.classList.remove('locked');
+            load('app.js');
+          }, function (err) {
+            console.error(err);
+            CashbookAuth.message('데이터를 불러오지 못했습니다. 서버가 켜져 있는지 확인해 주세요.');
           });
         });
       });

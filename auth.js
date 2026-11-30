@@ -166,7 +166,9 @@ window.CashbookAuth = (() => {
 
     let st;
     try {
-      st = await call('/api/auth/status');
+      // 페이지가 뜨자마자 보내 둔 요청(index.html)이 있으면 그 답을 쓴다
+      const boot = window.CashbookBoot;
+      st = (boot && await boot.status) || await call('/api/auth/status');
       if (st.status !== 200) throw new Error('status');
     } catch (err) {
       return message('서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.');

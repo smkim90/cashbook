@@ -53,7 +53,12 @@ window.CashbookStore = (() => {
   }
 
   async function init() {
-    const res = await request('/api/state');
+    // 페이지가 뜨자마자 보내 둔 요청(index.html)이 성공했으면 그 답을 쓴다. 한 번만 쓴다
+    // (로그인 화면을 거쳐 들어온 경우에는 그 요청이 401이었으므로 새로 받는다).
+    const boot = window.CashbookBoot;
+    const early = boot && boot.state ? await boot.state : null;
+    if (boot) boot.state = null;
+    const res = early && early.status === 200 ? early : await request('/api/state');
     if (res.status !== 200) throw new Error('데이터를 불러오지 못했습니다');
     adopt(res.body);
     if (rev === 0) await offerMigration();
