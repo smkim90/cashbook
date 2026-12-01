@@ -63,7 +63,7 @@
   // entries:  [{ id, type, amount, memo (내역), payee (거래처), at: 'YYYY-MM-DDTHH:mm', catId, subId,
   //              methodId, fixed (지출) | accountId (수입), skip (합계 제외, 켰을 때만 true로 들어 있다),
   //              fixedId (고정지출에서 넣은 내역이면 그 고정지출 id) }]
-  // fixeds:   [{ id, memo, payee, amount, catId, subId, methodId, day, time, from, to, skips, hidden }]  고정지출 템플릿 (아래 '고정지출')
+  // fixeds:   [{ id, memo, payee, amount, catId, subId, methodId, day, time, from, skips, off, offAt, hidden }]  고정지출 템플릿 (아래 '고정지출')
   //
   // 데이터는 서버에 있다 (store.js → server.py). 시작할 때 받아 온 것을 그대로 쓰고,
   // 바꿀 때마다 직전과 달라진 점만 한 묶음으로 서버에 보낸다. 서버가 그 묶음을 변경 기록에 남긴다.
@@ -141,7 +141,7 @@
   const now = new Date();
 
   // 입력 폼 상태 (금액·메모·고정지출은 DOM 값이 원본)
-  // fixedId: 고정지출에서 온 내역(예상을 눌러 채웠거나, 넣은 내역을 고치는 중)이면 그 고정지출 id. 이때 고정지출 스위치는 잠근다.
+  // fixedId: 고정지출에서 온 내역(예상을 눌러 채웠거나, 넣은 내역을 고치는 중)이면 그 고정지출 id. 스위치를 끄고 저장하면 연결이 끊긴다.
   const f = { id: null, type: 'expense', dt: new Date(), catId: null, subId: null, payId: null, fixedId: null };
   // 새 내역용 날짜/시간. 처음엔 페이지를 연 시각이고, 수정하러 갔다 와도 유지된다.
   let draftDt = f.dt;
@@ -445,7 +445,6 @@
       f.payId = payId;
       ui.err.pay = false;
     }
-    if (f.type === 'expense' && !f.fixedId) el.fixed.checked = !!last.fixed;
     ui.editor = null;
     renderGroups();
   }
@@ -764,11 +763,7 @@
       b.setAttribute('aria-pressed', on);
     });
     $('#fixedRow').hidden = f.type !== 'expense';
-    const locked = !!f.fixedId;
-    el.fixed.disabled = locked;
-    if (locked) el.fixed.checked = true;
-    $('#fixedNote').hidden = !locked;
-    $('#fixedRow').classList.toggle('locked', locked);
+    renderFixedNote();
     $('#saveBtn').textContent = editing ? '수정 저장' : '저장';
     // 이미 등록된 내역은 지출/수입을 바꿀 수 없다. 그 자리에 삭제·취소가 온다.
     $('#typeSeg').hidden = editing;
@@ -842,7 +837,7 @@
     setTimeout(() => { enterDown = false; }, 0);
   });
 
-  el.form.addEventListener('submit', (ev) => {
+  el.form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const byEnter = enterDown;
     enterDown = false;
@@ -882,33 +877,67 @@
       subId: curCat() ? f.subId : null,
       memo: el.memo.value.trim(),
     };
-    const idx = db.entries.findIndex((x) => x.id === entry.id);
-    const prev = idx >= 0 ? db.entries[idx] : null;
-    let fixedHow = '';
+    const prev = db.entries.find((x) => x.id === entry.id) || null;
+    let note = ''; // 토스트 뒤에 붙일 고정지출 안내
+    let label = prev ? '내역 수정' : '내역 추가';
     if (f.type === 'expense') {
       entry.methodId = f.payId;
-      if (f.fixedId) {
-        // 고정지출에서 온 내역: 스위치는 잠겨 있고 그 고정지출을 계속 가리킨다
+      const t = f.fixedId ? fixedById(f.fixedId) : null; // 연결된(또는 예상을 눌러 채운) 고정지출
+      const keptId = prev && prev.fixedId && !fixedById(prev.fixedId) ? prev.fixedId : null; // 지운 고정지출에서 넣었던 내역
+      if (!el.fixed.checked) {
+        entry.fixed = false; // 끄고 저장하면 고정지출과의 연결도 끊긴다 (그 달은 다시 대기)
+        if (t && prev && prev.fixedId === t.id) note = ' · 고정지출 연결을 끊었어요';
+      } else if (t) {
         entry.fixed = true;
-        entry.fixedId = f.fixedId;
-      } else if (el.fixed.checked && !(prev && prev.fixed)) {
-        fixedHow = attachFixed(entry); // 새로 켰다 → 고정지출에 잇거나 새로 만든다
+        entry.fixedId = t.id;
+        // 이번에 바꾼 값이 고정지출과 다르면 고정지출도 바꿀지 묻는다
+        const diffs = fixedDiffs(t, entry, prev);
+        if (diffs.length) {
+          const v = await ask({
+            title: `'${t.memo}' 고정지출도 바꿀까요?`,
+            desc: '고정지출을 바꾸면 앞으로 넣는 달부터 적용돼요. 이미 넣은 다른 내역은 그대로예요.',
+            body:
+              `<div class="ask-list">` +
+              diffs
+                .map((d) =>
+                  `<div class="ask-row"><span class="ask-k">${d.label}</span><span class="ask-from">${esc(d.from)}</span>` +
+                  `<span class="ask-arrow" aria-hidden="true">→</span><span class="ask-to">${esc(d.to)}</span></div>`,
+                )
+                .join('') +
+              `</div>`,
+            buttons: [
+              { label: '이 내역만', value: 'one' },
+              { label: '고정지출도 바꾸기', value: 'both', cls: 'primary' },
+            ],
+          });
+          if (!v) return; // 창을 그냥 닫으면 저장하지 않고 고치던 그대로 둔다
+          if (v === 'both') {
+            diffs.forEach((d) => d.apply());
+            note = ' · 고정지출도 바꿨어요';
+            label += ' · 고정지출 수정';
+          }
+        }
+      } else if (keptId) {
+        entry.fixed = true;
+        entry.fixedId = keptId;
       } else {
-        entry.fixed = el.fixed.checked; // 예전처럼 표시만 된 내역은 표시만 바꾼다
-        if (entry.fixed && prev && prev.fixedId) entry.fixedId = prev.fixedId; // 지운 고정지출에서 넣었던 내역
+        makeFixed([entry]); // 켜고 저장 → 이 내역으로 고정지출을 새로 만든다
+        note = ' · 고정지출을 만들었어요';
+        label += ' · 고정지출 추가';
       }
     } else {
       entry.accountId = f.payId;
     }
     if (el.skip.checked) entry.skip = true;
 
+    const idx = db.entries.findIndex((x) => x.id === entry.id); // 묻는 사이에 바뀌었을 수 있어 다시 찾는다
     if (idx >= 0) db.entries[idx] = entry;
     else db.entries.push(entry);
-    save(idx >= 0 ? '내역 수정' : '내역 추가');
+    save(label);
 
     viewY = f.dt.getFullYear();
     viewM = f.dt.getMonth();
-    toast((idx >= 0 ? '수정했어요' : '저장했어요') + (FIXED_MSG[fixedHow] || ''));
+    toast((idx >= 0 ? '수정했어요' : '저장했어요') + note);
     // 수정 중에 Enter로 저장했으면 폼을 닫지 않고 그 내역에 그대로 머문다
     if (idx >= 0 && byEnter) {
       closeSuggests();
@@ -925,8 +954,21 @@
     renderLedger();
   });
 
-  $('#deleteBtn').addEventListener('click', () => {
-    if (!f.id || !confirm('이 내역을 삭제할까요?')) return;
+  $('#deleteBtn').addEventListener('click', async () => {
+    if (!f.id) return;
+    const cur = db.entries.find((x) => x.id === f.id);
+    const t = cur && cur.fixedId ? fixedById(cur.fixedId) : null;
+    if (t) {
+      const v = await ask({
+        title: '이 내역을 삭제할까요?',
+        desc: `'${t.memo}' 고정지출로 넣은 내역이에요. 지우면 ${Number(cur.at.slice(5, 7))}월은 다시 대기로 돌아가요.`,
+        buttons: [
+          { label: '취소', value: '' },
+          { label: '삭제', value: 'del', cls: 'danger' },
+        ],
+      });
+      if (!v) return;
+    } else if (!confirm('이 내역을 삭제할까요?')) return;
     db.entries = db.entries.filter((x) => x.id !== f.id);
     save('내역 삭제');
     toast('삭제했어요');
@@ -1020,7 +1062,7 @@
             fixedMain(p.t, '<span class="tag plan">예상</span>') +
             `<span class="row-amt">-${won(p.t.amount)}원</span>` +
             `</button>` +
-            `<span class="plan-acts"><button type="button" class="btn small" data-plan-skip="${planKey(p)}">건너뛰기</button>` +
+            `<span class="plan-acts"><button type="button" class="btn small" data-plan-skip="${planKey(p)}">미사용</button>` +
             `<button type="button" class="btn small primary" data-plan-add="${planKey(p)}">넣기</button></span>` +
             `</div>`;
           continue;
@@ -1841,7 +1883,6 @@
       if (cat) {
         r.catId = cat.id;
         r.subId = cat.subs.some((x) => x.id === last.subId) ? last.subId : '';
-        if (r.type === 'expense') r.fixed = !!last.fixed;
       }
     }
     if (!r.payId) {
@@ -1948,7 +1989,7 @@
       if (cell) cell.focus();
       return;
     }
-    let made = 0; // 새로 만든 고정지출 수
+    const groups = new Map(); // 고정지출로 표시한 줄: 거래처·내역이 같은 줄끼리 고정지출 하나로 만든다
     for (const r of rows) {
       const entry = {
         id: uid(),
@@ -1962,17 +2003,23 @@
       };
       if (r.type === 'expense') {
         entry.methodId = r.payId;
-        if (r.fixed && attachFixed(entry) === 'made') made++;
-        else if (!r.fixed) entry.fixed = false;
+        entry.fixed = !!r.fixed;
+        if (r.fixed) {
+          const k = `${entry.payee}\n${entry.memo}`;
+          if (!groups.has(k)) groups.set(k, []);
+          groups.get(k).push(entry);
+        }
       } else {
         entry.accountId = r.payId;
       }
       if (r.skip) entry.skip = true;
       db.entries.push(entry);
     }
+    groups.forEach((list) => makeFixed(list));
+    const made = groups.size;
     save(`일괄 추가 ${rows.length}건`);
     msg.hidden = true;
-    toast(`${rows.length}건 저장했어요${made ? ` · 고정지출 ${made}개 등록` : ''}`);
+    toast(`${rows.length}건 저장했어요${made ? ` · 고정지출 ${made}개 만들었어요` : ''}`);
     bulk = [];
     renderBulk();
     $('[data-k="amount"]', bulkBody).focus();
@@ -2176,42 +2223,66 @@
 
   // ---------- 고정지출 ----------
   // 고정지출(db.fixeds)은 매달 나가는 지출의 템플릿이다. 스스로 내역을 만들지 않는다.
-  // 기간(켜지는 년월 ~ 꺼지는 년월, 꺼지는 년월이 비면 계속) 안의 달에는 결제일 자리에 '예상'이 뜨고,
-  // '넣기'를 눌러야 진짜 내역이 된다. 넣은 내역은 fixedId로 템플릿을 가리키고, 그 달의 예상은 사라진다.
-  // 넣은 내역을 지우면 그 달은 다시 예상으로 돌아온다. 예상은 합계·통계·달력 어디에도 더하지 않는다.
+  // 켜져 있으면 시작 달부터 달마다 결제일 자리에 '예상'(추천)이 뜨고, '넣기'를 눌러야 진짜 내역이 된다.
+  // 넣은 내역은 fixedId로 템플릿을 가리킨다. 템플릿을 나중에 고쳐도 이미 넣은 내역은 그대로다.
+  // 달마다 상태는 셋: 사용(이 템플릿으로 넣은 내역이 있음) · 대기(아직 안 정함, 켜져 있으면 추천이 뜸) · 미사용(안 쓰기로 함).
+  // 예상은 합계·통계·달력 어디에도 더하지 않는다.
   //   { id, memo, payee, amount, catId, subId, methodId, day: 1~31 (없는 날이면 그 달 말일), time: 'HH:mm',
-  //     from: 'YYYY-MM', to: 'YYYY-MM' | '', skips: ['YYYY-MM'…] (건너뛴 달), hidden: true (삭제: 데이터는 남기고 안 보이게) }
+  //     from: 'YYYY-MM' (시작 달 = 만든 달. 화면에서 고치지 않는다), skips: ['YYYY-MM'…] (미사용으로 둔 달),
+  //     off: true + offAt: 'YYYY-MM' (끈 달), hidden: true (삭제: 데이터는 남기고 안 보이게) }
+  //   처음 버전에서 만든 것에는 끝 년월(to)이 있을 수 있다. 지난달 이전에 끝났으면 그다음 달부터 꺼진 것으로 본다.
   const thisYm = () => {
     const t = new Date();
     return ymOf(t.getFullYear(), t.getMonth());
   };
   const liveFixeds = () => db.fixeds.filter((t) => !t.hidden);
   const fixedById = (id) => (id ? db.fixeds.find((t) => t.id === id && !t.hidden) : null);
-  const inRange = (t, ym) => t.from <= ym && (!t.to || t.to >= ym);
-  // 활성 = 다음 달에도 이어지는 것. 이번 달까지로 끝낸 것(이미 끈 것)은 이번 달 예상이 남아 있어도 비활성으로 본다.
-  const isOn = (t, now) => t.from <= now && (!t.to || t.to > now);
+  // 꺼진 달 (켜져 있으면 null)
+  function offFrom(t) {
+    if (t.off) return t.offAt || thisYm();
+    if (t.off === undefined && t.to && t.to < thisYm()) return addYm(t.to, 1);
+    return null;
+  }
+  const isOff = (t) => offFrom(t) !== null;
   const planAt = (t, ym) => {
     const [y, m] = ym.split('-').map(Number);
     return `${ym}-${pad(Math.min(t.day, new Date(y, m, 0).getDate()))}T${t.time || '09:00'}`;
   };
-  // ym 달에 기간이 걸친 고정지출과 그 달의 상태. done = 넣음, plan = 예상, skip = 건너뜀
-  function fixedMonth(ym) {
-    const linked = new Map();
+  const byAt = (a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+  // 고정지출마다 연결된 내역 (id → 내역 목록, 오래된 것부터)
+  function linkedMap() {
+    const m = new Map();
     db.entries.forEach((e) => {
-      if (!e.fixedId || !e.at.startsWith(ym)) return;
-      if (!linked.has(e.fixedId)) linked.set(e.fixedId, []);
-      linked.get(e.fixedId).push(e);
+      if (!e.fixedId) return;
+      if (!m.has(e.fixedId)) m.set(e.fixedId, []);
+      m.get(e.fixedId).push(e);
     });
-    return liveFixeds()
-      .filter((t) => inRange(t, ym))
-      .map((t) => {
-        const entries = linked.get(t.id) || [];
-        const state = entries.length ? 'done' : (t.skips || []).includes(ym) ? 'skip' : 'plan';
-        return { t, ym, at: planAt(t, ym), state, entries };
-      })
-      .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+    m.forEach((list) => list.sort(byAt));
+    return m;
   }
-  const plansOf = (ym) => fixedMonth(ym).filter((p) => p.state === 'plan');
+  // 시작 달: 만든 달. 그보다 앞선 달에 넣은 내역이 있으면 그 달부터.
+  function startOf(t, linked) {
+    const list = linked.get(t.id) || [];
+    const first = list.length ? list[0].at.slice(0, 7) : t.from;
+    return first < t.from ? first : t.from;
+  }
+  // ym 달의 상태: use(사용) | wait(대기) | skip(미사용). 꺼진 뒤의 달은 넣은 게 없으면 미사용(offed)으로 본다.
+  function monthOf(t, ym, linked) {
+    const entries = (linked.get(t.id) || []).filter((e) => e.at.startsWith(ym));
+    if (entries.length) return { state: 'use', entries };
+    if ((t.skips || []).includes(ym)) return { state: 'skip', entries };
+    const off = offFrom(t);
+    if (off && ym >= off) return { state: 'skip', offed: true, entries };
+    return { state: 'wait', entries };
+  }
+  // 내역 관리에 뜨는 예상: 켜져 있고, 시작 달부터, 그 달이 대기인 것
+  function plansOf(ym) {
+    const linked = linkedMap();
+    return liveFixeds()
+      .filter((t) => !isOff(t) && startOf(t, linked) <= ym && monthOf(t, ym, linked).state === 'wait')
+      .map((t) => ({ t, ym, at: planAt(t, ym) }))
+      .sort(byAt);
+  }
 
   // 템플릿대로 만든 내역 (그 사이 지운 카테고리·수단은 비워 둔다)
   function entryFromFixed(t, at) {
@@ -2241,31 +2312,110 @@
     day: Number(e.at.slice(8, 10)),
     time: e.at.slice(11, 16),
     from: e.at.slice(0, 7),
-    to: '',
     skips: [],
   });
-  // 내역을 고정지출로 켜고 저장할 때: 거래처·내역이 같은 고정지출이 있으면 거기에 잇고(꺼져 있었으면 이 달부터 다시 켠다),
-  // 없으면 이 내역으로 새로 만든다. 돌려주는 값: 'made' | 'linked' | 'revived'
-  function attachFixed(entry) {
-    const ym = entry.at.slice(0, 7);
-    let t = liveFixeds().find((x) => x.payee === entry.payee && x.memo === entry.memo);
-    let how = 'linked';
-    if (!t) {
-      t = fixedFromEntry(entry);
-      db.fixeds.push(t);
-      how = 'made';
-    } else if (t.to && t.to < ym) {
-      t.from = ym;
-      t.to = '';
-      how = 'revived';
-    }
-    entry.fixed = true;
-    entry.fixedId = t.id;
-    return how;
+  // 내역에서 고정지출을 켜고 저장하면 그 내역으로 고정지출을 새로 만들어 잇는다 (같은 이름이 있어도 새로 만든다).
+  // 일괄 추가는 한 번에 넣는 같은 거래처·내역 줄들을 하나로 묶는다: 결제일·금액은 가장 최근 줄, 시작 달은 가장 이른 줄.
+  function makeFixed(list) {
+    const last = list.reduce((a, b) => (b.at > a.at ? b : a));
+    const t = fixedFromEntry(last);
+    list.forEach((e) => {
+      if (e.at.slice(0, 7) < t.from) t.from = e.at.slice(0, 7);
+      e.fixed = true;
+      e.fixedId = t.id;
+    });
+    db.fixeds.push(t);
+    return t;
   }
-  const FIXED_MSG = { made: ' · 고정지출에 등록했어요', linked: ' · 고정지출에 이었어요', revived: ' · 고정지출을 다시 켰어요' };
+  // 연결된 내역을 저장할 때: 이번에 바꾼 값 중 고정지출과 달라진 것 (고정지출에도 반영할지 묻는다)
+  function fixedDiffs(t, entry, prev) {
+    const out = [];
+    const changed = (get) => !prev || get(entry) !== get(prev);
+    const add = (label, from, to, apply) => out.push({ label, from, to, apply });
+    const catText = (catId, subId) => {
+      const cat = db.cats.find((c) => c.id === catId);
+      const sub = cat && cat.subs.find((s) => s.id === subId);
+      return cat ? `${cat.name}${sub ? ` · ${sub.name}` : ''}` : '없음';
+    };
+    const payText = (id) => (db.methods.find((p) => p.id === id) || { name: '없음' }).name;
+    if (entry.memo !== t.memo && changed((e) => e.memo)) add('내역', t.memo, entry.memo, () => { t.memo = entry.memo; });
+    if (entry.payee !== t.payee && changed((e) => e.payee)) add('거래처', t.payee, entry.payee, () => { t.payee = entry.payee; });
+    if (entry.amount !== t.amount && changed((e) => e.amount)) {
+      add('금액', `${won(t.amount)}원`, `${won(entry.amount)}원`, () => { t.amount = entry.amount; });
+    }
+    if ((entry.catId !== t.catId || entry.subId !== t.subId) && changed((e) => `${e.catId}/${e.subId}`)) {
+      add('카테고리', catText(t.catId, t.subId), catText(entry.catId, entry.subId), () => {
+        t.catId = entry.catId;
+        t.subId = entry.subId;
+      });
+    }
+    if (entry.methodId !== t.methodId && changed((e) => e.methodId)) {
+      add('수단', payText(t.methodId), payText(entry.methodId), () => { t.methodId = entry.methodId; });
+    }
+    const day = Number(entry.at.slice(8, 10));
+    if (day !== Number(planAt(t, entry.at.slice(0, 7)).slice(8, 10)) && changed((e) => e.at.slice(8, 10))) {
+      add('결제일', `매달 ${t.day}일`, `매달 ${day}일`, () => { t.day = day; });
+    }
+    const time = entry.at.slice(11, 16);
+    if (time !== (t.time || '09:00') && changed((e) => e.at.slice(11, 16))) {
+      add('시간', t.time || '09:00', time, () => { t.time = time; });
+    }
+    return out;
+  }
 
-  // 예상 줄의 넣기 · 건너뛰기 · 되돌리기 (내역 관리와 고정지출 탭 공통). 값은 '템플릿id|YYYY-MM'
+  // 고정지출 스위치 옆 안내: 저장하면 어떻게 되는지
+  function renderFixedNote() {
+    const note = $('#fixedNote');
+    let text = '';
+    if (f.type === 'expense') {
+      const t = f.fixedId ? fixedById(f.fixedId) : null;
+      const prev = f.id ? db.entries.find((x) => x.id === f.id) : null;
+      const kept = !!(prev && prev.fixedId && !fixedById(prev.fixedId));
+      if (t) text = el.fixed.checked ? `${t.memo}에 연결` : '저장하면 연결이 끊겨요';
+      else if (el.fixed.checked && !kept) text = '저장하면 고정지출이 만들어져요';
+    }
+    note.textContent = text;
+    note.hidden = !text;
+  }
+  el.fixed.addEventListener('change', renderFixedNote);
+
+  // ---------- 고르기 창 (확인 · 취소보다 고를 게 많을 때) ----------
+  // ask({ title, desc, body(html), buttons: [{ label, value, cls }] }) → 누른 버튼의 value. 그냥 닫으면 ''
+  function ask({ title, desc = '', body = '', buttons }) {
+    const m = $('#askModal');
+    $('#askTitle').textContent = title;
+    $('#askDesc').textContent = desc;
+    $('#askDesc').hidden = !desc;
+    $('#askBody').innerHTML = body;
+    $('#askBody').hidden = !body;
+    $('#askFoot').innerHTML = buttons
+      .map((b) => `<button type="button" class="btn ${b.cls || ''}" data-ask="${esc(b.value)}">${esc(b.label)}</button>`)
+      .join('');
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        m.removeEventListener('click', onClick);
+        m.removeEventListener('close', onClose);
+        if (m.open) m.close();
+        resolve(v);
+      };
+      const onClick = (e) => {
+        if (e.target === m) return finish('');
+        const b = e.target.closest('[data-ask]');
+        if (b) finish(b.dataset.ask);
+      };
+      const onClose = () => finish('');
+      m.addEventListener('click', onClick);
+      m.addEventListener('close', onClose);
+      m.showModal();
+      // 지우는 창은 '취소'에, 그 밖에는 주 버튼에 포커스
+      ($('#askFoot .btn.primary') || $('#askFoot .btn')).focus();
+    });
+  }
+
+  // 예상의 넣기 · 미사용 · 되돌리기 (내역 관리와 고정지출 상세 공통). 값은 '템플릿id|YYYY-MM'
   const planKey = (p) => `${p.t.id}|${p.ym}`;
   const parsePlan = (v) => {
     const [id, ym] = v.split('|');
@@ -2278,7 +2428,7 @@
     const entry = entryFromFixed(p.t, planAt(p.t, p.ym));
     db.entries.push(entry);
     save('고정지출 넣기');
-    toast('내역에 넣었어요');
+    toast(`${Number(p.ym.slice(5))}월 내역에 넣었어요`);
     if (view === 'ledger') renderLedger(entry.id);
     else refresh();
   }
@@ -2288,8 +2438,8 @@
     const skips = (p.t.skips || []).filter((x) => x !== p.ym);
     if (on) skips.push(p.ym);
     p.t.skips = skips.sort();
-    save(on ? '고정지출 건너뛰기' : '고정지출 건너뛰기 취소');
-    toast(on ? `${Number(p.ym.slice(5))}월은 건너뛰었어요` : `${Number(p.ym.slice(5))}월 예상을 되돌렸어요`);
+    save(on ? '고정지출 미사용' : '고정지출 미사용 취소');
+    toast(on ? `${Number(p.ym.slice(5))}월은 미사용으로 뒀어요` : `${Number(p.ym.slice(5))}월을 대기로 되돌렸어요`);
     refresh();
   }
   document.addEventListener('click', (e) => {
@@ -2317,6 +2467,7 @@
     el.amount.value = won(e.amount);
     el.payee.value = e.payee;
     el.memo.value = e.memo;
+    el.fixed.checked = true;
     renderForm();
     el.amount.focus();
     el.amount.select();
@@ -2344,166 +2495,264 @@
     );
   };
 
-  let fxCands = []; // 지금 그려진 '가져올 수 있는 고정지출' 묶음들 (버튼이 순번으로 가리킨다)
-  function renderFixed() {
-    const ym = ymOf(viewY, viewM);
-    const now = thisYm();
-    $('#fixedLabel').textContent = `${viewY}년 ${viewM + 1}월`;
+  // ----- 고정지출 탭: 카드 목록 → 카드를 누르면 상세 (달마다 사용 · 대기 · 미사용)
+  let fxOpen = null; // 상세를 보고 있는 고정지출 id (목록이면 null)
+  let fxSel = null; // 상세에서 고른 달
+  const STATE_NAME = { use: '사용', wait: '대기', skip: '미사용' };
+  const stateTag = (s) => `<span class="tag st-${s}">${STATE_NAME[s]}</span>`;
+  const ymLong = (ym) => `${Number(ym.slice(0, 4))}년 ${Number(ym.slice(5, 7))}월`;
 
-    // 1) 이 달
-    const month = fixedMonth(ym);
-    const today = toISO(new Date()).slice(0, 10);
-    const due = month.filter((p) => p.state === 'plan' && p.at.slice(0, 10) <= today);
-    const doneSum = month.reduce((a, p) => a + p.entries.reduce((s, e) => s + e.amount, 0), 0);
-    const planSum = month.reduce((a, p) => a + (p.state === 'plan' ? p.t.amount : 0), 0);
-    $('#fixedMonthSub').textContent = month.length ? `넣음 ${won(doneSum)}원 · 예상 ${won(planSum)}원` : '';
-    const addAll = $('#fixedAddAll');
-    addAll.hidden = !due.length;
-    addAll.textContent = `결제일 지난 예상 ${due.length}건 모두 넣기`;
-    $('#fixedMonth').innerHTML = month.length
-      ? month
-        .map((p) => {
-          const day = `<span class="fx-day">${Number(p.at.slice(8, 10))}일</span>`;
-          if (p.state === 'done') {
-            const amt = p.entries.reduce((s, e) => s + e.amount, 0);
-            return (
-              `<div class="fx-row done">${day}${fixedMain(p.t, '<span class="tag done">넣음</span>')}` +
-              `<span class="fx-amt">${won(amt)}원${amt !== p.t.amount ? `<small>예상 ${won(p.t.amount)}원</small>` : ''}</span>` +
-              `<span class="fx-acts"></span></div>`
-            );
-          }
-          if (p.state === 'skip') {
-            return (
-              `<div class="fx-row skipm">${day}${fixedMain(p.t, '<span class="tag skipm">건너뜀</span>')}` +
-              `<span class="fx-amt">${won(p.t.amount)}원</span>` +
-              `<span class="fx-acts"><button type="button" class="btn small" data-plan-unskip="${planKey(p)}">되돌리기</button></span></div>`
-            );
-          }
+  function renderFixed() {
+    const t = fixedById(fxOpen);
+    if (!t) fxOpen = null;
+    $('#fixedListView').hidden = !!t;
+    $('#fixedDetailView').hidden = !t;
+    if (t) renderFixedDetail(t);
+    else renderFixedCards();
+  }
+
+  // 카드: 켜진 것 먼저, 그다음 결제일 순. 아래에 이번 달 상태와 최근 6개월 칸
+  function renderFixedCards() {
+    const now = thisYm();
+    const linked = linkedMap();
+    const list = liveFixeds()
+      .map((t) => ({ t, off: isOff(t), start: startOf(t, linked) }))
+      .sort((a, b) => (a.off !== b.off ? (a.off ? 1 : -1) : a.t.day - b.t.day || ((a.t.time || '') < (b.t.time || '') ? -1 : 1)));
+    const on = list.filter((x) => !x.off);
+    $('#fixedSub').textContent = list.length
+      ? `켜짐 ${on.length} · 꺼짐 ${list.length - on.length} · 켜진 것 한 달 ${won(on.reduce((s, x) => s + x.t.amount, 0))}원`
+      : '';
+    const recent = Array.from({ length: 6 }, (_, i) => addYm(now, i - 5));
+    $('#fixedCards').innerHTML = list.length
+      ? list
+        .map(({ t, off, start }) => {
+          const m = fixedMeta(t);
+          const cur = start > now ? null : monthOf(t, now, linked).state;
+          const dots = recent
+            .map((ym) => {
+              const s = ym < start ? 'none' : monthOf(t, ym, linked).state;
+              return `<i class="${s}" title="${ymLong(ym)} · ${s === 'none' ? '시작 전' : STATE_NAME[s]}"></i>`;
+            })
+            .join('');
           return (
-            `<div class="fx-row plan">${day}${fixedMain(p.t, '<span class="tag plan">예상</span>')}` +
-            `<span class="fx-amt">${won(p.t.amount)}원</span>` +
-            `<span class="fx-acts"><button type="button" class="btn small" data-plan-skip="${planKey(p)}">건너뛰기</button>` +
-            `<button type="button" class="btn small primary" data-plan-add="${planKey(p)}">넣기</button></span></div>`
+            `<button type="button" class="fx-card ${off ? 'off' : ''}" data-fx-open="${t.id}">` +
+            `<span class="fx-card-head">${m.emoji}<span class="fx-card-title">${esc(t.memo)}</span>` +
+            `<span class="fx-badge ${off ? 'off' : 'on'}">${off ? '꺼짐' : '켜짐'}</span></span>` +
+            `<span class="row-meta">${m.tags}</span>` +
+            `<span class="fx-card-amt">${won(t.amount)}원<small>매달 ${t.day}일</small></span>` +
+            `<span class="fx-card-foot"><span>이번 달 ${cur ? stateTag(cur) : `<span class="tag st-skip">${ymText(start)}부터</span>`}</span>` +
+            `<span class="fx-dots" aria-label="최근 6개월">${dots}</span></span>` +
+            `</button>`
           );
         })
         .join('')
-      : `<p class="fx-empty">이 달에 걸친 고정지출이 없어요.</p>`;
-
-    // 2) 목록: 지금 활성인 것 먼저, 그다음 결제일 순
-    const tpls = liveFixeds()
-      .map((t) => ({ t, on: isOn(t, now) }))
-      .sort((a, b) => (a.on !== b.on ? (a.on ? -1 : 1) : a.t.day - b.t.day || (a.t.time < b.t.time ? -1 : 1)));
-    const onCount = tpls.filter((x) => x.on).length;
-    $('#fixedTplSub').textContent = tpls.length ? `활성 ${onCount} · 비활성 ${tpls.length - onCount}` : '';
-    $('#fixedTpls').innerHTML = tpls.length
-      ? tpls
-        .map(({ t, on }) =>
-          `<div class="fx-row tpl ${on ? '' : 'off'}">` +
-          `<span class="fx-badge ${on ? 'on' : 'off'}">${on ? '활성' : '비활성'}</span>` +
-          fixedMain(t) +
-          `<span class="fx-when">매달 ${t.day}일 ${esc(t.time || '09:00')}<small>${ymText(t.from)} ~ ${t.to ? ymText(t.to) : '계속'}</small></span>` +
-          `<span class="fx-amt">${won(t.amount)}원</span>` +
-          `<span class="fx-acts">` +
-          `<button type="button" class="btn small" data-fx-edit="${t.id}">수정</button>` +
-          `<button type="button" class="btn small" data-fx-toggle="${t.id}">${on ? '끄기' : '켜기'}</button>` +
-          `<button type="button" class="btn small danger" data-fx-del="${t.id}">삭제</button>` +
-          `</span></div>`,
-        )
-        .join('')
       : `<p class="fx-empty">아직 고정지출이 없어요. '새 고정지출'로 만들거나, 내역을 저장할 때 고정지출을 켜 두세요.</p>`;
-
-    // 3) 예전처럼 고정지출 표시만 된 내역 → 거래처·내역이 같은 것끼리 묶어서 후보로
-    const groups = new Map();
-    const live = liveFixeds();
-    db.entries.forEach((e) => {
-      if (e.type !== 'expense' || !e.fixed || e.fixedId) return;
-      if (live.some((t) => t.payee === e.payee && t.memo === e.memo)) return;
-      const k = `${e.payee}\n${e.memo}`;
-      if (!groups.has(k)) groups.set(k, []);
-      groups.get(k).push(e);
-    });
-    fxCands = [...groups.values()].map((list) => ({ list, last: list.reduce((a, b) => (b.at > a.at ? b : a)) }));
-    fxCands.sort((a, b) => (a.last.at < b.last.at ? 1 : -1));
-    $('#fixedCandCard').hidden = !fxCands.length;
-    $('#fixedCands').innerHTML = fxCands
-      .map(({ list, last }, i) =>
-        `<div class="fx-row cand">` +
-        `<span class="fx-day">${Number(last.at.slice(8, 10))}일</span>` +
-        fixedMain(last) +
-        `<span class="fx-when">최근 ${ymText(last.at.slice(0, 7))}<small>${list.length}건</small></span>` +
-        `<span class="fx-amt">${won(last.amount)}원</span>` +
-        `<span class="fx-acts"><button type="button" class="btn small" data-fx-cand="${i}">고정지출로 만들기</button></span>` +
-        `</div>`,
-      )
-      .join('');
   }
 
-  // 끄기: 이번 달에 이미 넣었으면 이번 달까지, 아니면 지난달까지로 끝낸다.
-  // 이번 달에 켠 것이라 남는 달이 없으면 삭제(숨김)한다.
-  // 켜기: 이번 달까지로 끝나 있던 것은 끝만 비우고, 그 밖에는 이번 달부터 다시 시작한다.
+  // 상세: 정보 · 달별 칸(연도마다 1~12월) · 고른 달에서 할 수 있는 것
+  function renderFixedDetail(t) {
+    const now = thisYm();
+    const linked = linkedMap();
+    const start = startOf(t, linked);
+    const off = offFrom(t);
+    const list = linked.get(t.id) || [];
+    const lastAt = list.length ? list[list.length - 1].at.slice(0, 7) : now;
+    const endYm = lastAt > now ? lastAt : now;
+    if (!fxSel) fxSel = now;
+    const m = fixedMeta(t);
+    $('#fxdHead').innerHTML =
+      m.emoji +
+      `<span class="row-main"><span class="fxd-title">${esc(t.memo)}</span><span class="row-meta">${m.tags}</span></span>` +
+      `<span class="fx-badge ${off ? 'off' : 'on'}">${off ? '꺼짐' : '켜짐'}</span>`;
+    $('#fxdToggle').textContent = off ? '켜기' : '끄기';
+    $('#fxdInfo').innerHTML =
+      `<span>매달 <b>${t.day}일 ${esc(t.time || '09:00')}</b>${t.day >= 29 ? ' <small>(없는 달은 말일)</small>' : ''}</span>` +
+      `<span>금액 <b>${won(t.amount)}원</b></span>` +
+      `<span>${ymText(start)}부터${off ? ` · ${ymText(off)}부터 꺼짐` : ''}</span>`;
+
+    // 시작 달부터 이번 달까지 센다 (다가올 달은 빼고)
+    const count = { use: 0, wait: 0, skip: 0 };
+    for (let ym = start; ym <= now; ym = addYm(ym, 1)) count[monthOf(t, ym, linked).state]++;
+    const used = list.reduce((s, e) => s + e.amount, 0);
+    $('#fxdSum').textContent = `사용 ${count.use}달 ${won(used)}원 · 대기 ${count.wait}달 · 미사용 ${count.skip}달`;
+
+    let h = '';
+    for (let y = Number(endYm.slice(0, 4)); y >= Number(start.slice(0, 4)); y--) {
+      h += `<div class="fxg-year"><span class="fxg-y">${y}</span>`;
+      for (let mo = 1; mo <= 12; mo++) {
+        const ym = `${y}-${pad(mo)}`;
+        const s = monthOf(t, ym, linked);
+        let cls = s.state;
+        let label = STATE_NAME[s.state];
+        if (s.state === 'use') label = won(s.entries.reduce((a, e) => a + e.amount, 0));
+        else if (ym < start) { cls = 'none'; label = ''; }
+        else if (s.state === 'wait' && ym > now) { cls = 'later'; label = ''; }
+        const say = cls === 'none' ? '시작 전' : cls === 'later' ? '다가올 달' : STATE_NAME[s.state];
+        h +=
+          `<button type="button" class="fxg-cell ${cls}${ym === now ? ' now' : ''}${ym === fxSel ? ' sel' : ''}" ` +
+          `data-fx-ym="${ym}" aria-label="${ymLong(ym)} ${say}" aria-pressed="${ym === fxSel}">` +
+          `<b>${mo}월</b><small>${label}</small></button>`;
+      }
+      h += `</div>`;
+    }
+    $('#fxdGrid').innerHTML = h;
+
+    const s = monthOf(t, fxSel, linked);
+    const key = `${t.id}|${fxSel}`;
+    const addBtn = `<button type="button" class="btn small primary" data-plan-add="${key}">넣기</button>`;
+    let tag = '';
+    let desc = '';
+    let acts = '';
+    let rows = '';
+    if (s.state === 'use') {
+      tag = stateTag('use');
+      rows = s.entries
+        .map((e) =>
+          `<div class="fxd-entry"><span class="fxd-when">${Number(e.at.slice(5, 7))}.${Number(e.at.slice(8, 10))} ${e.at.slice(11, 16)}</span>` +
+          `<span class="row-title">${esc(e.memo || '내역 없음')}</span><span class="fxd-amt">${won(e.amount)}원</span>` +
+          `<button type="button" class="btn small" data-fx-goto="${e.id}">내역 보기</button></div>`,
+        )
+        .join('');
+    } else if (s.state === 'skip') {
+      tag = stateTag('skip');
+      if (s.offed) {
+        desc = '꺼져 있는 동안의 달이라 쓰지 않은 것으로 봐요.';
+        acts = addBtn;
+      } else {
+        desc = '이 달은 쓰지 않기로 했어요.';
+        acts = `<button type="button" class="btn small" data-plan-unskip="${key}">대기로 되돌리기</button>`;
+      }
+    } else if (fxSel < start) {
+      desc = '고정지출을 만들기 전 달이에요. 넣으면 이 달부터 시작한 것으로 봐요.';
+      acts = addBtn;
+    } else {
+      tag = stateTag('wait');
+      desc = fxSel > now
+        ? '다가올 달이에요. 미리 넣거나 미사용으로 둘 수 있어요.'
+        : off
+          ? '아직 정하지 않았어요. 꺼져 있어서 내역 관리에는 추천하지 않아요.'
+          : '아직 정하지 않았어요. 내역 관리의 이 달에 추천으로 떠 있어요.';
+      acts = `<button type="button" class="btn small" data-plan-skip="${key}">미사용</button>` + addBtn;
+    }
+    $('#fxdSel').innerHTML =
+      `<div class="fxd-sel-head"><h3>${ymLong(fxSel)}</h3>${tag}<span class="fxd-sel-acts">${acts}</span></div>` +
+      (desc ? `<p>${desc}</p>` : '') +
+      rows;
+  }
+
+  // 끄기: 이제 내역 관리에 추천하지 않는다. 끈 달부터 넣은 게 없는 달은 미사용으로 보인다.
+  // 켜기: 다시 추천한다. 꺼져 있던 지난달들(넣은 게 없는 달)은 미사용으로 남기고, 이번 달부터 대기.
   function toggleFixed(t) {
     const now = thisYm();
-    if (isOn(t, now)) {
-      const usedNow = db.entries.some((e) => e.fixedId === t.id && e.at.startsWith(now));
-      const to = usedNow ? now : addYm(now, -1);
-      if (to < t.from) {
-        if (!confirm('이번 달에 켠 고정지출이라 끄면 남는 달이 없어 삭제됩니다. 삭제할까요?\n이미 넣은 내역은 그대로 남습니다.')) return;
-        t.hidden = true;
-        save('고정지출 삭제');
-        toast('고정지출을 삭제했어요');
-      } else {
-        t.to = to;
-        save('고정지출 끄기');
-        toast(`${ymText(to)}까지로 끝냈어요`);
-      }
+    const from = offFrom(t);
+    if (!from) {
+      t.off = true;
+      t.offAt = now;
+      delete t.to;
+      save('고정지출 끄기');
+      toast('껐어요. 이제 내역 관리에 추천하지 않아요');
     } else {
-      if (!(t.to === now && t.from <= now)) t.from = now;
-      t.to = '';
+      const linked = linkedMap();
+      const skips = new Set(t.skips || []);
+      let n = 0;
+      for (let ym = from; ym < now; ym = addYm(ym, 1)) {
+        if (!skips.has(ym) && monthOf(t, ym, linked).offed) {
+          skips.add(ym);
+          n++;
+        }
+      }
+      t.skips = [...skips].sort();
+      t.off = false;
+      delete t.offAt;
+      delete t.to;
       save('고정지출 켜기');
-      toast('이번 달부터 다시 켰어요');
+      toast(n ? `켰어요. 꺼져 있던 ${n}달은 미사용으로 남겨요` : '켰어요. 다시 내역 관리에 추천해요');
     }
     renderFixed();
   }
 
-  $('#fixedTpls').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-fx-edit], [data-fx-toggle], [data-fx-del]');
-    if (!b) return;
-    const t = fixedById(b.dataset.fxEdit || b.dataset.fxToggle || b.dataset.fxDel);
-    if (!t) return;
-    if (b.dataset.fxEdit) openFixedEditor(t);
-    else if (b.dataset.fxToggle) toggleFixed(t);
-    else {
-      if (!confirm(`'${t.memo}' 고정지출을 삭제할까요?\n이미 넣은 내역은 그대로 남습니다.`)) return;
-      t.hidden = true;
-      save('고정지출 삭제');
-      toast('고정지출을 삭제했어요');
-      renderFixed();
+  // 삭제: 이 고정지출로 넣은 내역을 보여 주고, 고정지출만 지울지 내역까지 지울지 고른다.
+  // 고정지출은 데이터에 남기고 안 보이게만 한다. 내역을 함께 지우면 그 내역은 실제로 지운다.
+  async function deleteFixed(t) {
+    const list = (linkedMap().get(t.id) || []).slice().reverse();
+    const buttons = [{ label: '취소', value: '' }];
+    let body = '';
+    if (list.length) {
+      body =
+        `<p class="ask-note">이 고정지출로 넣은 내역 ${list.length}건</p><div class="ask-list">` +
+        list
+          .map((e) =>
+            `<div class="ask-row"><span class="ask-k">${e.at.slice(0, 10).replace(/-/g, '.')}</span>` +
+            `<span class="row-title">${esc(e.memo || '내역 없음')}</span><span class="ask-amt">${won(e.amount)}원</span></div>`,
+          )
+          .join('') +
+        `</div>`;
+      buttons.push({ label: '고정지출만 삭제', value: 'tpl' }, { label: `내역 ${list.length}건도 삭제`, value: 'all', cls: 'danger' });
+    } else {
+      buttons.push({ label: '삭제', value: 'tpl', cls: 'danger' });
     }
-  });
-  $('#fixedCands').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-fx-cand]');
-    const c = b && fxCands[Number(b.dataset.fxCand)];
-    if (!c) return;
-    const t = fixedFromEntry(c.last);
-    db.fixeds.push(t);
-    c.list.forEach((x) => { x.fixedId = t.id; }); // 묶음의 예전 내역도 이 고정지출에서 넣은 것으로 잇는다
-    save('고정지출로 만들기');
-    toast(`'${t.memo}'을(를) 고정지출로 만들었어요`);
+    const v = await ask({
+      title: `'${t.memo}' 고정지출을 삭제할까요?`,
+      desc: list.length ? '고정지출만 삭제하면 넣은 내역은 그대로 남아요.' : '이 고정지출로 넣은 내역은 없어요.',
+      body,
+      buttons,
+    });
+    if (!v) return;
+    t.hidden = true;
+    if (v === 'all') {
+      const ids = new Set(list.map((e) => e.id));
+      db.entries = db.entries.filter((e) => !ids.has(e.id));
+      if (f.id && ids.has(f.id)) resetForm();
+    }
+    save(v === 'all' ? `고정지출 삭제 (내역 ${list.length}건 포함)` : '고정지출 삭제');
+    toast(v === 'all' ? `고정지출과 내역 ${list.length}건을 삭제했어요` : '고정지출을 삭제했어요');
+    fxOpen = null;
     renderFixed();
-  });
-  $('#fixedAddAll').addEventListener('click', () => {
-    const today = toISO(new Date()).slice(0, 10);
-    const due = plansOf(ymOf(viewY, viewM)).filter((p) => p.at.slice(0, 10) <= today);
-    if (!due.length) return;
-    due.forEach((p) => db.entries.push(entryFromFixed(p.t, p.at)));
-    save(`고정지출 넣기 ${due.length}건`);
-    toast(`${due.length}건을 내역에 넣었어요`);
-    renderFixed();
-  });
-  $('#fixedPrev').addEventListener('click', () => moveMonth(-1));
-  $('#fixedNext').addEventListener('click', () => moveMonth(1));
-  $('#fixedToday').addEventListener('click', goThisMonth);
+  }
+
   $('#fixedNew').addEventListener('click', () => openFixedEditor(null));
+  $('#fixedCards').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-fx-open]');
+    if (!b) return;
+    fxOpen = b.dataset.fxOpen;
+    fxSel = thisYm();
+    renderFixed();
+    window.scrollTo(0, 0);
+  });
+  $('#fxdBack').addEventListener('click', () => {
+    fxOpen = null;
+    renderFixed();
+  });
+  $('#fxdEdit').addEventListener('click', () => {
+    const t = fixedById(fxOpen);
+    if (t) openFixedEditor(t);
+  });
+  $('#fxdToggle').addEventListener('click', () => {
+    const t = fixedById(fxOpen);
+    if (t) toggleFixed(t);
+  });
+  $('#fxdDel').addEventListener('click', () => {
+    const t = fixedById(fxOpen);
+    if (t) deleteFixed(t);
+  });
+  $('#fxdGrid').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-fx-ym]');
+    if (!b) return;
+    fxSel = b.dataset.fxYm;
+    renderFixed();
+    const again = $(`#fxdGrid [data-fx-ym="${fxSel}"]`);
+    if (again) again.focus();
+  });
+  // 사용한 달의 '내역 보기': 내역 관리로 가서 그 내역을 수정 상태로 연다
+  $('#fxdSel').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-fx-goto]');
+    const entry = b && db.entries.find((x) => x.id === b.dataset.fxGoto);
+    if (!entry) return;
+    viewY = Number(entry.at.slice(0, 4));
+    viewM = Number(entry.at.slice(5, 7)) - 1;
+    location.hash = '#ledger';
+    startEdit(entry.id);
+  });
 
   // ----- 만들기 · 고치기 창
   const fx = {
@@ -2517,8 +2766,6 @@
     cat: $('#fxCat'),
     sub: $('#fxSub'),
     method: $('#fxMethod'),
-    from: $('#fxFrom'),
-    to: $('#fxTo'),
     err: $('#fxErr'),
   };
   let fxEditing = null; // 고치는 중인 템플릿 (새로 만들 때는 null)
@@ -2543,8 +2790,6 @@
     fx.cat.innerHTML = fxOptions(db.cats.filter((c) => c.type === 'expense'), (c) => `${c.emoji} ${c.name}`, t && t.catId);
     fxFillSubs(t && t.subId);
     fx.method.innerHTML = fxOptions(db.methods, (p) => p.name, t && t.methodId);
-    fx.from.value = t ? t.from : thisYm();
-    fx.to.value = t ? t.to || '' : '';
     fx.err.hidden = true;
     fx.form.querySelectorAll('.bad').forEach((x) => x.classList.remove('bad'));
     fx.modal.showModal();
@@ -2569,20 +2814,17 @@
       [fx.cat, !cat],
       [fx.sub, !cat || !cat.subs.some((x) => x.id === fx.sub.value)],
       [fx.method, !db.methods.some((p) => p.id === fx.method.value)],
-      [fx.from, !/^\d{4}-\d{2}$/.test(fx.from.value)],
-      [fx.to, !!fx.to.value && fx.to.value < fx.from.value],
     ].filter(([, b]) => b);
     fx.form.querySelectorAll('.bad').forEach((x) => x.classList.remove('bad'));
     if (bad.length) {
       bad.forEach(([ctl]) => ctl.classList.add('bad'));
-      fx.err.textContent = bad.some(([ctl]) => ctl === fx.to) && bad.length === 1
-        ? '꺼지는 년월이 켜지는 년월보다 앞이에요.'
-        : '빨간 칸을 채워 주세요.';
+      fx.err.textContent = '빨간 칸을 채워 주세요.';
       fx.err.hidden = false;
       bad[0][0].focus();
       return;
     }
-    const t = fxEditing || { id: uid(), skips: [] };
+    const isNew = !fxEditing;
+    const t = fxEditing || { id: uid(), from: thisYm(), skips: [] }; // 새로 만들면 이번 달부터
     Object.assign(t, {
       memo: fx.memo.value.trim(),
       payee: fx.payee.value.trim(),
@@ -2592,13 +2834,15 @@
       methodId: fx.method.value,
       day: Number(fx.day.value),
       time: fx.time.value,
-      from: fx.from.value,
-      to: fx.to.value || '',
     });
-    if (!fxEditing) db.fixeds.push(t);
-    save(fxEditing ? '고정지출 수정' : '고정지출 추가');
-    toast(fxEditing ? '고정지출을 고쳤어요' : '고정지출을 만들었어요');
+    if (isNew) db.fixeds.push(t);
+    save(isNew ? '고정지출 추가' : '고정지출 수정');
+    toast(isNew ? '고정지출을 만들었어요' : '고정지출을 고쳤어요');
     fx.modal.close();
+    if (isNew && view === 'fixed') {
+      fxOpen = t.id; // 새로 만들면 바로 그 상세로
+      fxSel = thisYm();
+    }
     refresh();
   });
 
@@ -2614,6 +2858,7 @@
     else renderLedger();
   }
   function setView(v) {
+    if (v === 'fixed' && view !== 'fixed') fxOpen = null; // 다른 화면에서 오면 목록부터
     view = VIEW_NAMES[v] ? v : 'dash'; // 주소에 화면이 없으면 대시보드부터
     $('#viewLedger').hidden = view !== 'ledger';
     $('#viewStats').hidden = view !== 'stats';
