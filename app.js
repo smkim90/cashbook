@@ -2443,7 +2443,6 @@
 
   // ----- 고정지출 탭: 카드 목록 → 카드를 누르면 상세 (달마다 사용 · 대기 · 미사용)
   let fxOpen = null; // 상세를 보고 있는 고정지출 id (목록이면 null)
-  let fxSel = null; // 상세에서 고른 달
   const STATE_NAME = { use: '사용', wait: '대기', skip: '미사용' };
   const stateTag = (s) => `<span class="tag st-${s}">${STATE_NAME[s]}</span>`;
   const ymLong = (ym) => `${Number(ym.slice(0, 4))}년 ${Number(ym.slice(5, 7))}월`;
@@ -2495,7 +2494,7 @@
       : `<p class="fx-empty">아직 고정지출이 없어요. '새 고정지출'로 만들어 보세요.</p>`;
   }
 
-  // 상세: 정보 · 달별 칸(연도마다 1~12월) · 고른 달에서 할 수 있는 것
+  // 상세: 정보 · 월별 칸(연도마다 1~12월) · 그 아래 모든 달의 내역 (최신 달이 위)
   function renderFixedDetail(t) {
     const now = thisYm();
     const linked = linkedMap();
@@ -2504,7 +2503,6 @@
     const list = linked.get(t.id) || [];
     const lastAt = list.length ? list[list.length - 1].at.slice(0, 7) : now;
     const endYm = lastAt > now ? lastAt : now;
-    if (!fxSel) fxSel = now;
     const m = fixedMeta(t);
     $('#fxdHead').innerHTML =
       m.emoji +
@@ -2535,58 +2533,57 @@
         else if (s.state === 'wait' && ym > now) { cls = 'later'; label = ''; }
         const say = cls === 'none' ? '시작 전' : cls === 'later' ? '다가올 달' : STATE_NAME[s.state];
         h +=
-          `<button type="button" class="fxg-cell ${cls}${ym === now ? ' now' : ''}${ym === fxSel ? ' sel' : ''}" ` +
-          `data-fx-ym="${ym}" aria-label="${ymLong(ym)} ${say}" aria-pressed="${ym === fxSel}">` +
+          `<button type="button" class="fxg-cell ${cls}${ym === now ? ' now' : ''}" ` +
+          `data-fx-ym="${ym}" data-fx-cls="${cls}" aria-label="${ymLong(ym)} ${say}">` +
           `<b>${mo}월</b><small>${label}</small></button>`;
       }
       h += `</div>`;
     }
     $('#fxdGrid').innerHTML = h;
 
-    const s = monthOf(t, fxSel, linked);
-    const key = `${t.id}|${fxSel}`;
-    const addBtn = `<button type="button" class="btn small primary" data-plan-add="${key}">넣기</button>`;
-    let tag = '';
-    let desc = '';
-    let acts = '';
+    // 모든 달: 넣은 내역이 있는 마지막 달(또는 이번 달)부터 시작 달까지, 최신 달이 위
+    const today = todayKey();
+    const when = (at) => `${Number(at.slice(5, 7))}.${Number(at.slice(8, 10))} ${at.slice(11, 16)}`;
+    const line = (cls, at, title, amt, acts) =>
+      `<div class="fxm-line ${cls}"><span class="fxm-when">${at ? when(at) : ''}</span>` +
+      `<span class="fxm-title">${title}</span><span class="fxm-amt">${amt}</span><span class="fxm-acts">${acts}</span></div>`;
     let rows = '';
-    if (s.state === 'use') {
-      tag = stateTag('use');
-      rows = s.entries
-        .map((e) =>
-          `<div class="fxd-entry"><span class="fxd-when">${Number(e.at.slice(5, 7))}.${Number(e.at.slice(8, 10))} ${e.at.slice(11, 16)}</span>` +
-          `<span class="row-title">${esc(e.memo || '내역 없음')}</span><span class="fxd-amt">${won(e.amount)}원</span>` +
-          `<button type="button" class="btn small" data-fx-goto="${e.id}">내역 보기</button></div>`,
-        )
-        .join('');
-    } else if (s.state === 'skip') {
-      tag = stateTag('skip');
-      if (s.offed) {
-        desc = '꺼져 있는 동안의 달이라 쓰지 않은 것으로 봐요.';
-        acts = addBtn;
+    for (let ym = endYm; ym >= start; ym = addYm(ym, -1)) {
+      const s = monthOf(t, ym, linked);
+      const key = `${t.id}|${ym}`;
+      const addBtn = `<button type="button" class="btn small primary" data-plan-add="${key}">넣기</button>`;
+      let lines = '';
+      if (s.state === 'use') {
+        lines = s.entries
+          .map((e) =>
+            line('', e.at, esc(e.memo || '내역 없음'), `${won(e.amount)}원`,
+              `<button type="button" class="btn small" data-fx-goto="${e.id}">내역 보기</button>`),
+          )
+          .join('');
+      } else if (s.state === 'skip') {
+        lines = s.offed
+          ? line('dim', '', '꺼져 있던 달이라 쓰지 않은 것으로 봐요', '', addBtn)
+          : line('dim', '', '이 달은 쓰지 않기로 했어요', '',
+            `<button type="button" class="btn small" data-plan-unskip="${key}">대기로 되돌리기</button>`);
       } else {
-        desc = '이 달은 쓰지 않기로 했어요.';
-        acts = `<button type="button" class="btn small" data-plan-unskip="${key}">대기로 되돌리기</button>`;
+        const at = planAt(t, ym);
+        const hint = ym > now
+          ? '다가올 달'
+          : off
+            ? '꺼져 있어서 추천하지 않아요'
+            : at.slice(0, 10) > today
+              ? '결제일이 되면 내역 관리에 추천으로 떠요'
+              : '내역 관리에 추천으로 떠 있어요';
+        lines = line('dim', at, `예상 ${won(t.amount)}원 <small>${hint}</small>`, '',
+          `<button type="button" class="btn small" data-plan-skip="${key}">미사용</button>` + addBtn);
       }
-    } else if (fxSel < start) {
-      desc = '고정지출을 만들기 전 달이에요. 넣으면 이 달부터 시작한 것으로 봐요.';
-      acts = addBtn;
-    } else {
-      tag = stateTag('wait');
-      const due = planAt(t, fxSel).slice(0, 10);
-      desc = fxSel > now
-        ? '다가올 달이에요. 미리 넣거나 미사용으로 둘 수 있어요.'
-        : off
-          ? '아직 정하지 않았어요. 꺼져 있어서 내역 관리에는 추천하지 않아요.'
-          : due > todayKey()
-            ? `아직 정하지 않았어요. 결제일(${Number(due.slice(8))}일)이 되면 내역 관리에 추천으로 떠요.`
-            : '아직 정하지 않았어요. 내역 관리의 이 달에 추천으로 떠 있어요.';
-      acts = `<button type="button" class="btn small" data-plan-skip="${key}">미사용</button>` + addBtn;
+      rows +=
+        `<div class="fxm-row" data-fx-month="${ym}">` +
+        `<span class="fxm-ym">${ymLong(ym)}${ym === now ? ' <small>이번 달</small>' : ''}</span>` +
+        `<span class="fxm-tag">${stateTag(s.state)}</span>` +
+        `<div class="fxm-lines">${lines}</div></div>`;
     }
-    $('#fxdSel').innerHTML =
-      `<div class="fxd-sel-head"><h3>${ymLong(fxSel)}</h3>${tag}<span class="fxd-sel-acts">${acts}</span></div>` +
-      (desc ? `<p>${desc}</p>` : '') +
-      rows;
+    $('#fxdMonths').innerHTML = rows;
   }
 
   // 끄기: 이제 내역 관리에 추천하지 않는다. 끈 달부터 넣은 게 없는 달은 미사용으로 보인다.
@@ -2664,7 +2661,6 @@
     const b = e.target.closest('[data-fx-open]');
     if (!b) return;
     fxOpen = b.dataset.fxOpen;
-    fxSel = thisYm();
     renderFixed();
     window.scrollTo(0, 0);
   });
@@ -2684,16 +2680,37 @@
     const t = fixedById(fxOpen);
     if (t) deleteFixed(t);
   });
-  $('#fxdGrid').addEventListener('click', (e) => {
+  $('#fxdGrid').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-fx-ym]');
     if (!b) return;
-    fxSel = b.dataset.fxYm;
-    renderFixed();
-    const again = $(`#fxdGrid [data-fx-ym="${fxSel}"]`);
-    if (again) again.focus();
+    const ym = b.dataset.fxYm;
+    const row = $(`#fxdMonths [data-fx-month="${ym}"]`);
+    if (row) {
+      row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      row.classList.remove('flash');
+      void row.offsetWidth; // 같은 줄을 다시 눌러도 다시 반짝이게
+      row.classList.add('flash');
+      return;
+    }
+    const t = fixedById(fxOpen);
+    if (!t) return;
+    const before = b.dataset.fxCls === 'none';
+    const v = await ask({
+      title: `${ymLong(ym)}에 넣을까요?`,
+      desc: before
+        ? '고정지출을 만들기 전 달이에요. 넣으면 이 달부터 시작한 것으로 봐요.'
+        : '다가올 달이에요. 미리 넣거나 미사용으로 둘 수 있어요.',
+      buttons: [
+        { label: '취소', value: '' },
+        ...(before ? [] : [{ label: '미사용', value: 'skip' }]),
+        { label: '넣기', value: 'add', cls: 'primary' },
+      ],
+    });
+    if (v === 'add') addPlan(`${t.id}|${ym}`);
+    else if (v === 'skip') skipPlan(`${t.id}|${ym}`, true);
   });
   // 사용한 달의 '내역 보기': 내역 관리로 가서 그 내역을 수정 상태로 연다
-  $('#fxdSel').addEventListener('click', (e) => {
+  $('#fxdMonths').addEventListener('click', (e) => {
     const b = e.target.closest('[data-fx-goto]');
     const entry = b && db.entries.find((x) => x.id === b.dataset.fxGoto);
     if (!entry) return;
@@ -2788,10 +2805,7 @@
     save(isNew ? '고정지출 추가' : '고정지출 수정');
     toast(isNew ? '고정지출을 만들었어요' : '고정지출을 고쳤어요');
     fx.modal.close();
-    if (isNew && view === 'fixed') {
-      fxOpen = t.id; // 새로 만들면 바로 그 상세로
-      fxSel = thisYm();
-    }
+    if (isNew && view === 'fixed') fxOpen = t.id; // 새로 만들면 바로 그 상세로
     refresh();
   });
 

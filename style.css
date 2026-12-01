@@ -34,10 +34,10 @@
   --danger-weak: rgba(248, 113, 113, 0.12);
   --danger-line: rgba(248, 113, 113, 0.45);
 
-  /* 입력 패널 배경: 신규 / 수정 */
-  --panel-new: #16342a;
-  --panel-edit: #3d2e10;
-  --row-edit: rgba(245, 158, 11, 0.16);
+  /* 입력 패널 배경: 신규(주황) / 수정(초록). 수정 중인 내역 줄도 초록 */
+  --panel-new: #3d2e10;
+  --panel-edit: #16342a;
+  --row-edit: rgba(52, 211, 153, 0.16);
 
   /* 종류별 칩 색 */
   --cat: #9dbcff;
@@ -1454,18 +1454,23 @@ kbd {
 .fxg-cell.skip { background: var(--line-2); color: var(--muted); }
 .fxg-cell.none, .fxg-cell.later { color: var(--placeholder); background: transparent; border-style: dashed; }
 .fxg-cell.now b { text-decoration: underline; text-underline-offset: 3px; }
-.fxg-cell.sel { outline: 2px solid var(--text); outline-offset: 1px; }
 
-/* 고른 달 */
-.fxd-sel { margin-top: 16px; padding: 14px 16px; border: 1px solid var(--line-2); border-radius: var(--radius-s); background: var(--card); }
-.fxd-sel-head { display: flex; align-items: center; gap: 10px; min-height: 30px; }
-.fxd-sel-head h3 { margin: 0; font-size: 15px; font-weight: 700; }
-.fxd-sel-acts { display: flex; gap: 6px; margin-left: auto; }
-.fxd-sel p { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
-.fxd-entry { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-size: 14px; }
-.fxd-entry .row-title { flex: 1; min-width: 0; }
-.fxd-when { flex: none; width: 82px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.fxd-amt { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* 모든 달의 내역 (최신 달이 위) */
+.fxm-list { margin-top: 18px; border-top: 1px solid var(--line-2); }
+.fxm-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 8px; border-bottom: 1px solid var(--line-2); border-radius: 8px; }
+.fxm-row:last-child { border-bottom: 0; }
+.fxm-row.flash { animation: flash 1.2s ease-out; }
+.fxm-ym { flex: none; width: 140px; min-height: 30px; display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fxm-ym small { font-size: 11px; font-weight: 600; color: var(--brand); }
+.fxm-tag { flex: none; width: 56px; min-height: 30px; display: flex; align-items: center; }
+.fxm-lines { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.fxm-line { display: flex; align-items: center; gap: 12px; min-height: 30px; font-size: 14px; }
+.fxm-when { flex: none; width: 82px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fxm-title { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fxm-title small { margin-left: 8px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.fxm-amt { flex: none; min-width: 100px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fxm-acts { flex: none; width: 150px; display: flex; justify-content: flex-end; gap: 6px; }
+.fxm-line.dim .fxm-title { color: var(--muted); font-weight: 500; }
 
 /* 내역 관리의 추천 줄 (고정지출에서 온, 아직 넣지 않은 내역)
    평소엔 다른 내역과 똑같이 보이고, 파랑~보라 'AI 추천' 바탕과 칩으로만 구분한다.
