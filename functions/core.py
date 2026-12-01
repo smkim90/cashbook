@@ -13,7 +13,7 @@ import struct
 import time
 from datetime import datetime, timedelta, timezone
 
-COLS = ('cats', 'methods', 'accounts', 'entries')
+COLS = ('cats', 'methods', 'accounts', 'entries', 'fixeds')
 TOTP_STEP = 30
 
 

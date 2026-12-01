@@ -13,7 +13,7 @@
 //   { seq, at: ISO 시각, label: 무슨 일인지, changes: [변경…],
 //     base?: true (최초 기록), undo?: 번호 (그 묶음을 되돌린 기록), redo?: 번호 (그 묶음을 다시 실행한 기록) }
 //
-// 변경(change) 모양 — c는 컬렉션 이름(cats | methods | accounts | entries)
+// 변경(change) 모양 — c는 컬렉션 이름(cats | methods | accounts | entries | fixeds)
 //   { c, op: 'create', id, index, after }          index 위치에 after를 넣음
 //   { c, op: 'update', id, before, after }         같은 id의 항목이 before → after
 //   { c, op: 'delete', id, index, before }         index 위치의 before를 뺌
@@ -21,7 +21,7 @@
 window.CashbookHistory = (() => {
   'use strict';
 
-  const COLS = ['cats', 'methods', 'accounts', 'entries'];
+  const COLS = ['cats', 'methods', 'accounts', 'entries', 'fixeds'];
 
   const clone = (x) => JSON.parse(JSON.stringify(x));
   // 키 순서와 상관없이 같은 값이면 같은 문자열이 되게 한다 (비교용)
@@ -32,7 +32,7 @@ window.CashbookHistory = (() => {
     }
     return JSON.stringify(x === undefined ? null : x);
   };
-  const emptyState = () => ({ cats: [], methods: [], accounts: [], entries: [] });
+  const emptyState = () => ({ cats: [], methods: [], accounts: [], entries: [], fixeds: [] });
   const pickState = (db) => {
     const s = {};
     COLS.forEach((c) => { s[c] = db[c] || []; });

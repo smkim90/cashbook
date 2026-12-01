@@ -1343,3 +1343,63 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* ---------- 고정지출 ---------- */
+.fx-view .scard + .scard { margin-top: 16px; }
+.fx-view .scard h2 { align-items: center; }
+.fx-list { display: flex; flex-direction: column; }
+.fx-row { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 8px 0; }
+.fx-row + .fx-row { border-top: 1px solid var(--line-2); }
+.fx-row .row-main { flex: 1; min-width: 0; }
+.fx-day { flex: none; width: 36px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fx-when { flex: none; width: 150px; display: flex; flex-direction: column; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.fx-when small { font-size: 12px; color: var(--muted); }
+.fx-amt { flex: none; min-width: 110px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fx-amt small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); }
+.fx-acts { flex: none; width: 196px; display: flex; justify-content: flex-end; gap: 6px; }
+.fx-badge { flex: none; width: 50px; padding: 2px 0; border-radius: 6px; text-align: center; font-size: 12px; font-weight: 700; }
+.fx-badge.on { color: var(--brand); background: var(--brand-weak); }
+.fx-badge.off { color: var(--muted); background: var(--line-2); }
+.fx-row.off .row-title, .fx-row.off .fx-amt, .fx-row.off .fx-when { color: var(--muted); }
+.fx-row.off .row-emoji { opacity: 0.55; }
+.fx-row.plan .row-title, .fx-row.plan .fx-amt, .fx-row.skipm .row-title, .fx-row.skipm .fx-amt { color: var(--muted); }
+.fx-row.skipm .fx-amt { text-decoration: line-through; }
+.fx-empty { margin: 0; padding: 20px 0; text-align: center; font-size: 14px; color: var(--muted); }
+/* 예상 · 넣음 · 건너뜀 칩 */
+.tag.plan { color: var(--fixed); background: transparent; box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.5); }
+.tag.done { color: var(--brand); background: var(--brand-weak); }
+.tag.skipm { color: var(--muted); background: var(--line-2); }
+
+/* 내역 관리의 예상 줄: 글자를 흐리게 하고 오른쪽에 넣기 · 건너뛰기 */
+.row-wrap.plan > .row { padding-right: 196px; }
+.row-wrap.plan .row-title, .row-wrap.plan .row-amt { color: var(--muted); }
+.row-wrap.plan .row-emoji { opacity: 0.55; }
+.plan-acts { position: absolute; top: 50%; right: 18px; transform: translateY(-50%); display: flex; gap: 6px; }
+
+/* 입력 폼: 고정지출에서 온 내역은 스위치를 잠근다 */
+.fixed-note { margin-left: auto; margin-right: 4px; font-size: 12px; color: var(--muted); }
+#fixedRow.locked { cursor: default; }
+#fixedRow.locked .switch { opacity: 0.6; }
+
+/* 고정지출 만들기 · 고치기 창 */
+.fx-modal form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.fx-form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; padding: 18px 22px; }
+.fx-form label { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 13px; font-weight: 700; color: var(--text-2); }
+.fx-form label small { font-weight: 500; color: var(--muted); }
+.fx-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.fx-form input, .fx-form select {
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.fx-form input:focus, .fx-form select:focus { outline: 0; border-color: var(--brand); }
+.fx-form select:disabled { opacity: 0.5; }
+.fx-form .bad { border-color: var(--danger); }
+.fx-err { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--danger); }
+.fx-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 22px; border-top: 1px solid var(--line); }

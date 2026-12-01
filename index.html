@@ -37,6 +37,7 @@
         <a href="#ledger" data-view="ledger">내역 관리</a>
         <a href="#cal" data-view="cal">달력</a>
         <a href="#stats" data-view="stats">월별 통계</a>
+        <a href="#fixed" data-view="fixed">고정지출</a>
         <a href="#bulk" data-view="bulk">일괄 추가</a>
       </nav>
       <button type="button" class="btn small logout" id="logoutBtn">로그아웃</button>
@@ -119,8 +120,10 @@
             <!-- 카테고리 대/소, 수단·계좌 (app.js가 그림) -->
             <div id="groups"></div>
 
-            <label class="card row-card switch-row" id="fixedRow">
+            <!-- 켜고 저장하면 고정지출 탭에 템플릿이 생긴다. 고정지출에서 넣은 내역은 여기서 끄지 않는다(탭에서 관리). -->
+            <label class="card row-card switch-row" id="fixedRow" title="켜고 저장하면 고정지출에 등록되어, 다음 달부터 예상 내역으로 뜹니다">
               <span class="label k-fixed">고정지출</span>
+              <span class="fixed-note" id="fixedNote" hidden>고정지출 탭에서 관리</span>
               <input type="checkbox" id="fixed">
               <span class="switch" aria-hidden="true"></span>
             </label>
@@ -270,6 +273,38 @@
     </div>
   </section>
 
+  <!-- 화면 6: 고정지출 (매달 나가는 지출의 템플릿. 이 달의 예상을 눌러 실제 내역으로 넣는다) -->
+  <section class="stats fx-view" id="viewFixed" aria-label="고정지출" hidden>
+    <header class="ledger-head">
+      <div class="month-nav">
+        <button type="button" class="icon-btn" id="fixedPrev" aria-label="이전 달"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <h1 id="fixedLabel"></h1>
+        <button type="button" class="icon-btn" id="fixedNext" aria-label="다음 달"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+        <button type="button" class="btn small" id="fixedToday">이번 달</button>
+      </div>
+      <button type="button" class="btn primary" id="fixedNew">새 고정지출</button>
+    </header>
+
+    <section class="scard">
+      <h2>
+        <span>이 달의 고정지출 <small id="fixedMonthSub"></small></span>
+        <button type="button" class="btn small" id="fixedAddAll" hidden></button>
+      </h2>
+      <div class="fx-list" id="fixedMonth"></div>
+    </section>
+
+    <section class="scard">
+      <h2><span>고정지출 목록 <small id="fixedTplSub"></small></span></h2>
+      <div class="fx-list" id="fixedTpls"></div>
+    </section>
+
+    <!-- 예전처럼 내역에 고정지출 표시만 해 둔 것들. 골라서 템플릿으로 만든다 -->
+    <section class="scard" id="fixedCandCard" hidden>
+      <h2><span>가져올 수 있는 고정지출 <small>고정지출로 표시만 된 예전 내역입니다. 만들면 다음 달부터 예상으로 뜹니다.</small></span></h2>
+      <div class="fx-list" id="fixedCands"></div>
+    </section>
+  </section>
+
   <!-- 화면 4: 일괄 추가 (표에 여러 줄을 적고 한 번에 저장) -->
   <section class="bulk" id="viewBulk" aria-label="일괄 추가" hidden>
     <header class="ledger-head">
@@ -337,6 +372,41 @@
       </button>
     </header>
     <div class="modal-body" id="modalBody"></div>
+  </dialog>
+
+  <!-- 고정지출 만들기 · 고치기 -->
+  <dialog class="modal fx-modal" id="fixedModal" aria-labelledby="fixedModalTitle">
+    <form id="fixedForm" novalidate autocomplete="off">
+      <header class="modal-head">
+        <div>
+          <h2 id="fixedModalTitle"></h2>
+          <p>기간 안의 달마다 결제일에 예상 내역이 뜹니다. 고친 내용은 아직 넣지 않은 달부터 적용됩니다.</p>
+        </div>
+        <button type="button" class="icon-btn" data-fx-close aria-label="닫기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </header>
+      <div class="modal-body fx-form">
+        <label>내역<input id="fxMemo" type="text" maxlength="100"></label>
+        <label>거래처<input id="fxPayee" type="text" maxlength="40"></label>
+        <label>금액<input id="fxAmount" type="text" inputmode="numeric" placeholder="0"></label>
+        <div class="fx-pair">
+          <label>결제일<select id="fxDay"></select></label>
+          <label>시간<input id="fxTime" type="time"></label>
+        </div>
+        <label>카테고리 대<select id="fxCat"></select></label>
+        <label>카테고리 소<select id="fxSub"></select></label>
+        <label>수단<select id="fxMethod"></select></label>
+        <span></span>
+        <label>켜지는 년월<input id="fxFrom" type="month"></label>
+        <label><span>꺼지는 년월 <small>비우면 계속</small></span><input id="fxTo" type="month"></label>
+        <p class="fx-err" id="fxErr" role="alert" hidden></p>
+      </div>
+      <footer class="fx-foot">
+        <button type="button" class="btn" data-fx-close>취소</button>
+        <button type="submit" class="btn primary">저장</button>
+      </footer>
+    </form>
   </dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>
