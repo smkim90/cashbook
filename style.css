@@ -551,6 +551,8 @@ button { cursor: pointer; }
   pointer-events: none;
 }
 .m-row.skipped::after { inset: 4px 12px; }
+/* 글자도 한 톤 낮춘다 (줄 끝 합계 제외 버튼은 그대로) */
+.row-wrap.skipped > .row > *, .m-row.skipped > :not(.skip-btn), .f-row.skipped > :not(.skip-btn) { opacity: 0.5; }
 .f-row.skipped::after, .row-wrap.skipped:has(> .calv-row)::after { inset: 3px -8px; }
 /* 줄 전체가 버튼인 목록(내역 관리 · 달력)은 버튼 안에 버튼을 넣을 수 없어 줄 위에 겹쳐 놓는다 */
 .row-wrap { position: relative; }

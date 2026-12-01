@@ -2256,12 +2256,16 @@
     if (off && ym >= off) return { state: 'skip', offed: true, entries };
     return { state: 'wait', entries };
   }
-  // 내역 관리에 뜨는 예상: 켜져 있고, 시작 달부터, 그 달이 대기인 것
+  // 내역 관리에 뜨는 추천: 켜져 있고, 시작 달부터, 그 달이 대기이고, 결제일이 오늘이거나 지난 것
+  // (아직 오지 않은 결제일은 추천하지 않는다. 그날이 되면 뜬다)
+  const todayKey = () => toISO(new Date()).slice(0, 10);
   function plansOf(ym) {
     const linked = linkedMap();
+    const today = todayKey();
     return liveFixeds()
       .filter((t) => !isOff(t) && startOf(t, linked) <= ym && monthOf(t, ym, linked).state === 'wait')
       .map((t) => ({ t, ym, at: planAt(t, ym) }))
+      .filter((p) => p.at.slice(0, 10) <= today)
       .sort(byAt);
   }
 
@@ -2569,11 +2573,14 @@
       acts = addBtn;
     } else {
       tag = stateTag('wait');
+      const due = planAt(t, fxSel).slice(0, 10);
       desc = fxSel > now
         ? '다가올 달이에요. 미리 넣거나 미사용으로 둘 수 있어요.'
         : off
           ? '아직 정하지 않았어요. 꺼져 있어서 내역 관리에는 추천하지 않아요.'
-          : '아직 정하지 않았어요. 내역 관리의 이 달에 추천으로 떠 있어요.';
+          : due > todayKey()
+            ? `아직 정하지 않았어요. 결제일(${Number(due.slice(8))}일)이 되면 내역 관리에 추천으로 떠요.`
+            : '아직 정하지 않았어요. 내역 관리의 이 달에 추천으로 떠 있어요.';
       acts = `<button type="button" class="btn small" data-plan-skip="${key}">미사용</button>` + addBtn;
     }
     $('#fxdSel').innerHTML =
