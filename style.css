@@ -522,7 +522,7 @@ button { cursor: pointer; }
 }
 .row-amt.income { color: var(--brand); }
 
-/* 합계 제외: 줄 끝의 켜고 끄기 버튼. 켠 내역은 글자는 그대로 두고 줄 둘레에 점선 테두리만 두른다 */
+/* 합계 제외: 줄 끝의 켜고 끄기 버튼. 켠 내역은 글자는 그대로 두고 줄 바탕만 보일락 말락 옅게 칠한다 */
 .tag.skip { color: var(--skip); background: var(--skip-weak); }
 .skip-btn {
   flex: none;
@@ -546,8 +546,8 @@ button { cursor: pointer; }
   content: "";
   position: absolute;
   inset: 4px 10px;
-  border: 1px dashed var(--line-strong);
   border-radius: 10px;
+  background: rgba(154, 164, 176, 0.06);
   pointer-events: none;
 }
 .m-row.skipped::after { inset: 4px 12px; }
@@ -1465,14 +1465,88 @@ kbd {
 .fxd-when { flex: none; width: 82px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .fxd-amt { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; }
 
-/* 내역 관리의 예상 줄: 글자를 흐리게 하고 오른쪽에 미사용 · 넣기 */
-.row-wrap.plan > .row { padding-right: 176px; }
-.row-wrap.plan .row-title, .row-wrap.plan .row-amt { color: var(--muted); }
-.row-wrap.plan .row-emoji { opacity: 0.55; }
-.plan-acts { position: absolute; top: 50%; right: 18px; transform: translateY(-50%); display: flex; gap: 6px; }
-
-/* 입력 폼: 고정지출 스위치 옆에 저장하면 어떻게 되는지 */
-.fixed-note { margin-left: auto; margin-right: 4px; max-width: 200px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 내역 관리의 추천 줄 (고정지출에서 온, 아직 넣지 않은 내역)
+   평소엔 다른 내역과 똑같이 보이고, 파랑~보라 'AI 추천' 바탕과 칩으로만 구분한다.
+   누르는 곳이 아니며, 올리면 가운데에 미사용 · 넣기 버튼이 뜬다. */
+:root { --ai-1: #7aa2ff; --ai-2: #b388ff; --ai-3: #e48cf5; }
+.row-wrap.plan > .row { cursor: default; }
+.row-wrap.plan > .row:hover { background: transparent; }
+.row-wrap.plan::after {
+  content: "";
+  position: absolute;
+  inset: 4px 10px;
+  border-radius: 10px;
+  padding: 1px;
+  background: linear-gradient(100deg, rgba(122, 162, 255, 0.55), rgba(179, 136, 255, 0.45) 50%, rgba(228, 140, 245, 0.35));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.5;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+.row-wrap.plan::before {
+  content: "";
+  position: absolute;
+  inset: 4px 10px;
+  border-radius: 10px;
+  background: linear-gradient(100deg, rgba(122, 162, 255, 0.07), rgba(179, 136, 255, 0.06) 55%, rgba(228, 140, 245, 0.04));
+  pointer-events: none;
+}
+.row-wrap.plan:hover::after, .row-wrap.plan:focus-within::after { opacity: 1; }
+.row-wrap.plan > .row > * { transition: opacity 0.2s, filter 0.2s; }
+.row-wrap.plan:hover > .row > *, .row-wrap.plan:focus-within > .row > * { opacity: 0.22; filter: blur(1px); }
+.tag.ai {
+  position: relative;
+  padding-left: 18px;
+  color: #d9d2ff;
+  background: linear-gradient(100deg, rgba(122, 162, 255, 0.24), rgba(179, 136, 255, 0.24), rgba(228, 140, 245, 0.2));
+  background-size: 200% 100%;
+  box-shadow: inset 0 0 0 1px rgba(179, 136, 255, 0.35);
+  animation: ai-shimmer 4s ease-in-out infinite;
+}
+.tag.ai::before {
+  content: "✦";
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  transform: translateY(-52%);
+  font-size: 10px;
+  background: linear-gradient(135deg, var(--ai-1), var(--ai-3));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+@keyframes ai-shimmer {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+.plan-acts {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+  transform: translate(-50%, -50%) scale(0.96);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s, transform 0.15s;
+}
+.row-wrap.plan:hover .plan-acts, .row-wrap.plan:focus-within .plan-acts {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, -50%) scale(1);
+}
+.plan-acts .btn { min-width: 72px; }
+.btn.ai {
+  border: 0;
+  color: #fff;
+  font-weight: 700;
+  background: linear-gradient(100deg, #5b7cfa, #8b5cf6 55%, #c056e0);
+  box-shadow: 0 2px 12px rgba(139, 92, 246, 0.35);
+}
+.btn.ai:hover { filter: brightness(1.12); }
 
 /* 고정지출 만들기 · 고치기 창 */
 .fx-modal form { display: flex; flex-direction: column; flex: 1; min-height: 0; }

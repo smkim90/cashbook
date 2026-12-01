@@ -141,7 +141,8 @@
   const now = new Date();
 
   // 입력 폼 상태 (금액·메모·고정지출은 DOM 값이 원본)
-  // fixedId: 고정지출에서 온 내역(예상을 눌러 채웠거나, 넣은 내역을 고치는 중)이면 그 고정지출 id. 스위치를 끄고 저장하면 연결이 끊긴다.
+  // fixedId: 고정지출로 넣은 내역을 고치는 중이면 그 고정지출 id. 고정지출 · 합계 제외는 폼에서 바꾸지 않는다
+  // (고정지출은 고정지출 탭에서, 합계 제외는 줄 끝 버튼으로). 고쳐 저장해도 원래 값을 그대로 둔다.
   const f = { id: null, type: 'expense', dt: new Date(), catId: null, subId: null, payId: null, fixedId: null };
   // 새 내역용 날짜/시간. 처음엔 페이지를 연 시각이고, 수정하러 갔다 와도 유지된다.
   let draftDt = f.dt;
@@ -165,8 +166,6 @@
     hh: $('#hh'),
     mm: $('#mm'),
     memo: $('#memo'),
-    fixed: $('#fixed'),
-    skip: $('#skip'),
     groups: $('#groups'),
     list: $('#list'),
   };
@@ -762,8 +761,6 @@
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', on);
     });
-    $('#fixedRow').hidden = f.type !== 'expense';
-    renderFixedNote();
     $('#saveBtn').textContent = editing ? '수정 저장' : '저장';
     // 이미 등록된 내역은 지출/수입을 바꿀 수 없다. 그 자리에 삭제·취소가 온다.
     $('#typeSeg').hidden = editing;
@@ -784,8 +781,6 @@
     el.amount.value = '';
     el.payee.value = '';
     el.memo.value = '';
-    el.fixed.checked = false;
-    el.skip.checked = false;
     clearErrors();
     ui.editor = null;
     ui.edit = { cat: false, sub: false, pay: false };
@@ -807,8 +802,6 @@
     el.amount.value = won(e.amount);
     el.payee.value = e.payee || '';
     el.memo.value = e.memo || '';
-    el.fixed.checked = !!e.fixed;
-    el.skip.checked = !!e.skip;
     clearErrors();
     ui.editor = null;
     ui.edit = { cat: false, sub: false, pay: false };
@@ -882,14 +875,11 @@
     let label = prev ? '내역 수정' : '내역 추가';
     if (f.type === 'expense') {
       entry.methodId = f.payId;
-      const t = f.fixedId ? fixedById(f.fixedId) : null; // 연결된(또는 예상을 눌러 채운) 고정지출
-      const keptId = prev && prev.fixedId && !fixedById(prev.fixedId) ? prev.fixedId : null; // 지운 고정지출에서 넣었던 내역
-      if (!el.fixed.checked) {
-        entry.fixed = false; // 끄고 저장하면 고정지출과의 연결도 끊긴다 (그 달은 다시 대기)
-        if (t && prev && prev.fixedId === t.id) note = ' · 고정지출 연결을 끊었어요';
-      } else if (t) {
-        entry.fixed = true;
-        entry.fixedId = t.id;
+      // 고정지출 표시와 연결은 원래 내역 그대로
+      entry.fixed = !!(prev && prev.fixed);
+      if (prev && prev.fixedId) entry.fixedId = prev.fixedId;
+      const t = f.fixedId ? fixedById(f.fixedId) : null; // 연결된 고정지출 (지운 것이면 null)
+      if (t) {
         // 이번에 바꾼 값이 고정지출과 다르면 고정지출도 바꿀지 묻는다
         const diffs = fixedDiffs(t, entry, prev);
         if (diffs.length) {
@@ -917,18 +907,11 @@
             label += ' · 고정지출 수정';
           }
         }
-      } else if (keptId) {
-        entry.fixed = true;
-        entry.fixedId = keptId;
-      } else {
-        makeFixed([entry]); // 켜고 저장 → 이 내역으로 고정지출을 새로 만든다
-        note = ' · 고정지출을 만들었어요';
-        label += ' · 고정지출 추가';
       }
     } else {
       entry.accountId = f.payId;
     }
-    if (el.skip.checked) entry.skip = true;
+    if (prev && prev.skip) entry.skip = true; // 합계 제외도 원래 내역 그대로
 
     const idx = db.entries.findIndex((x) => x.id === entry.id); // 묻는 사이에 바뀌었을 수 있어 다시 찾는다
     if (idx >= 0) db.entries[idx] = entry;
@@ -1057,13 +1040,13 @@
           const p = list[i].p;
           h +=
             `<div class="row-wrap plan">` +
-            `<button type="button" class="row" data-plan="${planKey(p)}" title="누르면 오른쪽에 채워져, 금액·날짜를 고친 뒤 저장할 수 있어요">` +
+            `<div class="row">` +
             `<span class="row-time">${samePrev ? '' : p.at.slice(11)}</span>` +
-            fixedMain(p.t, '<span class="tag plan">예상</span>') +
+            fixedMain(p.t, '<span class="tag ai">추천</span>') +
             `<span class="row-amt">-${won(p.t.amount)}원</span>` +
-            `</button>` +
+            `</div>` +
             `<span class="plan-acts"><button type="button" class="btn small" data-plan-skip="${planKey(p)}">미사용</button>` +
-            `<button type="button" class="btn small primary" data-plan-add="${planKey(p)}">넣기</button></span>` +
+            `<button type="button" class="btn small ai" data-plan-add="${planKey(p)}">넣기</button></span>` +
             `</div>`;
           continue;
         }
@@ -1114,8 +1097,6 @@
   el.list.addEventListener('click', (e) => {
     const row = e.target.closest('.row[data-id]');
     if (row) startEdit(row.dataset.id);
-    const plan = e.target.closest('.row[data-plan]');
-    if (plan) startPlan(plan.dataset.plan);
   });
 
   // 검색
@@ -2314,8 +2295,8 @@
     from: e.at.slice(0, 7),
     skips: [],
   });
-  // 내역에서 고정지출을 켜고 저장하면 그 내역으로 고정지출을 새로 만들어 잇는다 (같은 이름이 있어도 새로 만든다).
-  // 일괄 추가는 한 번에 넣는 같은 거래처·내역 줄들을 하나로 묶는다: 결제일·금액은 가장 최근 줄, 시작 달은 가장 이른 줄.
+  // 일괄 추가에서 고정지출로 표시한 줄로 고정지출을 새로 만들어 잇는다 (같은 이름이 있어도 새로 만든다).
+  // 한 번에 넣는 같은 거래처·내역 줄들은 하나로 묶는다: 결제일·금액은 가장 최근 줄, 시작 달은 가장 이른 줄.
   function makeFixed(list) {
     const last = list.reduce((a, b) => (b.at > a.at ? b : a));
     const t = fixedFromEntry(last);
@@ -2362,22 +2343,6 @@
     }
     return out;
   }
-
-  // 고정지출 스위치 옆 안내: 저장하면 어떻게 되는지
-  function renderFixedNote() {
-    const note = $('#fixedNote');
-    let text = '';
-    if (f.type === 'expense') {
-      const t = f.fixedId ? fixedById(f.fixedId) : null;
-      const prev = f.id ? db.entries.find((x) => x.id === f.id) : null;
-      const kept = !!(prev && prev.fixedId && !fixedById(prev.fixedId));
-      if (t) text = el.fixed.checked ? `${t.memo}에 연결` : '저장하면 연결이 끊겨요';
-      else if (el.fixed.checked && !kept) text = '저장하면 고정지출이 만들어져요';
-    }
-    note.textContent = text;
-    note.hidden = !text;
-  }
-  el.fixed.addEventListener('change', renderFixedNote);
 
   // ---------- 고르기 창 (확인 · 취소보다 고를 게 많을 때) ----------
   // ask({ title, desc, body(html), buttons: [{ label, value, cls }] }) → 누른 버튼의 value. 그냥 닫으면 ''
@@ -2449,29 +2414,6 @@
     else if (b.dataset.planSkip) skipPlan(b.dataset.planSkip, true);
     else skipPlan(b.dataset.planUnskip, false);
   });
-
-  // 예상 줄을 누르면 오른쪽 입력 칸에 채운다. 금액·날짜를 고쳐 저장하면 그 달 것으로 들어간다.
-  function startPlan(v) {
-    const p = parsePlan(v);
-    if (!p) return;
-    const e = entryFromFixed(p.t, planAt(p.t, p.ym));
-    resetForm();
-    f.type = 'expense';
-    f.dt = fromISO(e.at);
-    f.catId = e.catId;
-    f.subId = e.subId;
-    f.payId = e.methodId;
-    f.fixedId = p.t.id;
-    calY = f.dt.getFullYear();
-    calM = f.dt.getMonth();
-    el.amount.value = won(e.amount);
-    el.payee.value = e.payee;
-    el.memo.value = e.memo;
-    el.fixed.checked = true;
-    renderForm();
-    el.amount.focus();
-    el.amount.select();
-  }
 
   // 템플릿·예상 줄에 붙는 칩 (거래처 · 카테고리 · 수단)
   function fixedMeta(t) {
@@ -2546,7 +2488,7 @@
           );
         })
         .join('')
-      : `<p class="fx-empty">아직 고정지출이 없어요. '새 고정지출'로 만들거나, 내역을 저장할 때 고정지출을 켜 두세요.</p>`;
+      : `<p class="fx-empty">아직 고정지출이 없어요. '새 고정지출'로 만들어 보세요.</p>`;
   }
 
   // 상세: 정보 · 달별 칸(연도마다 1~12월) · 고른 달에서 할 수 있는 것
@@ -2879,14 +2821,13 @@
 
   // ---------- 합계 제외 켜고 끄기 ----------
   // 내역이 보이는 모든 곳(내역 관리 · 달력 · 월별 통계와 그 내역 창)의 줄 끝 버튼이 여기로 온다.
-  // 켜도 내역은 어디서도 사라지지 않고, 줄에 점선 테두리가 생기며 합계에서만 빠진다.
+  // 켜도 내역은 어디서도 사라지지 않고, 줄 바탕이 아주 옅게 달라지며 합계에서만 빠진다.
   function toggleSkip(id) {
     const e = db.entries.find((x) => x.id === id);
     if (!e) return;
     if (e.skip) delete e.skip;
     else e.skip = true;
     save(e.skip ? '합계 제외' : '합계 제외 해제');
-    if (f.id === id) el.skip.checked = !!e.skip; // 수정 중인 내역이면 입력 폼의 스위치도 맞춘다
     toast(e.skip ? '합계에서 제외했어요' : '합계에 다시 넣었어요');
     const modal = $('#entryModal');
     const body = $('#modalBody');
