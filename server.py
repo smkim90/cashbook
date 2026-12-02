@@ -53,7 +53,7 @@ STATIC = {
     '/store.js': 'store.js',
 }
 MIME = {'.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8'}
-COLS = ('cats', 'methods', 'accounts', 'entries', 'fixeds')
+COLS = ('cats', 'methods', 'accounts', 'entries', 'fixeds', 'fgroups')
 SESSION_SEC = 12 * 60 * 60
 TOTP_STEP = 30
 MAX_BODY = 64 * 1024 * 1024

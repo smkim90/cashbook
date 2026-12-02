@@ -264,9 +264,12 @@
     <div id="fixedListView">
       <header class="ledger-head">
         <h1 class="page-title">고정지출 <small id="fixedSub"></small></h1>
-        <button type="button" class="btn primary" id="fixedNew">새 고정지출</button>
+        <div class="fxd-acts">
+          <button type="button" class="btn" id="fixedGroupNew">그룹 추가</button>
+          <button type="button" class="btn primary" id="fixedNew">새 고정지출</button>
+        </div>
       </header>
-      <div class="fx-cards" id="fixedCards"></div>
+      <div class="fx-board" id="fixedCards"></div>
     </div>
 
     <div id="fixedDetailView" hidden>
@@ -391,6 +394,7 @@
         <label>카테고리 대<select id="fxCat"></select></label>
         <label>카테고리 소<select id="fxSub"></select></label>
         <label>수단<select id="fxMethod"></select></label>
+        <label>그룹<select id="fxGroup"></select></label>
         <p class="fx-err" id="fxErr" role="alert" hidden></p>
       </div>
       <footer class="fx-foot">

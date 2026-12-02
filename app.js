@@ -63,7 +63,9 @@
   // entries:  [{ id, type, amount, memo (내역), payee (거래처), at: 'YYYY-MM-DDTHH:mm', catId, subId,
   //              methodId, fixed (지출) | accountId (수입), skip (합계 제외, 켰을 때만 true로 들어 있다),
   //              fixedId (고정지출에서 넣은 내역이면 그 고정지출 id) }]
-  // fixeds:   [{ id, memo, payee, amount, catId, subId, methodId, day, time, from, skips, off, offAt, hidden }]  고정지출 템플릿 (아래 '고정지출')
+  // fixeds:   [{ id, memo, payee, amount, catId, subId, methodId, day, time, from, skips, off, offAt, hidden, group }]  고정지출 템플릿 (아래 '고정지출')
+  //            배열 순서가 고정지출 탭의 카드 순서, group 은 fgroups 의 id
+  // fgroups:  [{ id, name }]  고정지출 그룹 (배열 순서가 화면 순서)
   //
   // 데이터는 서버에 있다 (store.js → server.py). 시작할 때 받아 온 것을 그대로 쓰고,
   // 바꿀 때마다 직전과 달라진 점만 한 묶음으로 서버에 보낸다. 서버가 그 묶음을 변경 기록에 남긴다.
@@ -2456,42 +2458,74 @@
     else renderFixedCards();
   }
 
-  // 카드: 켜진 것 먼저, 그다음 결제일 순. 아래에 이번 달 상태와 최근 6개월 칸
+  // ----- 그룹: fgroups 배열 순서가 화면 순서. 고정지출의 group 이 그룹 id (없거나 지워진 그룹이면 '그룹 없음')
+  const fxGroups = () => db.fgroups || [];
+  const groupOf = (t) => (t.group && fxGroups().some((g) => g.id === t.group) ? t.group : '');
+  const GRIP = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="3.5" r="1.3"/><circle cx="10.5" cy="3.5" r="1.3"/><circle cx="5.5" cy="8" r="1.3"/><circle cx="10.5" cy="8" r="1.3"/><circle cx="5.5" cy="12.5" r="1.3"/><circle cx="10.5" cy="12.5" r="1.3"/></svg>';
+
+  // 카드 하나: 이번 달 상태와 최근 6개월 칸
+  function fxCardHtml({ t, off, start }, now, linked, recent) {
+    const m = fixedMeta(t);
+    const cur = start > now ? null : monthOf(t, now, linked).state;
+    const dots = recent
+      .map((ym) => {
+        const s = ym < start ? 'none' : monthOf(t, ym, linked).state;
+        return `<i class="${s}" title="${ymLong(ym)} · ${s === 'none' ? '시작 전' : STATE_NAME[s]}"></i>`;
+      })
+      .join('');
+    return (
+      `<div class="fx-card ${off ? 'off' : ''}" role="button" tabindex="0" draggable="true" data-fx-open="${t.id}">` +
+      `<span class="fx-card-head">${m.emoji}<span class="fx-card-title">${esc(t.memo)}</span>` +
+      `<span class="fx-badge ${off ? 'off' : 'on'}">${off ? '꺼짐' : '켜짐'}</span></span>` +
+      `<span class="row-meta">${m.tags}</span>` +
+      `<span class="fx-card-amt">${won(t.amount)}원<small>매달 ${t.day}일</small></span>` +
+      `<span class="fx-card-foot"><span>이번 달 ${cur ? stateTag(cur) : `<span class="tag st-skip">${ymText(start)}부터</span>`}</span>` +
+      `<span class="fx-dots" aria-label="최근 6개월">${dots}</span></span>` +
+      `</div>`
+    );
+  }
+
+  // 목록: 그룹이 없으면 카드만, 있으면 그룹마다 묶고 맨 아래에 '그룹 없음'. 카드 순서는 db.fixeds 순서 (끌어서 바꾼다)
   function renderFixedCards() {
     const now = thisYm();
     const linked = linkedMap();
-    const list = liveFixeds()
-      .map((t) => ({ t, off: isOff(t), start: startOf(t, linked) }))
-      .sort((a, b) => (a.off !== b.off ? (a.off ? 1 : -1) : a.t.day - b.t.day || ((a.t.time || '') < (b.t.time || '') ? -1 : 1)));
+    const list = liveFixeds().map((t) => ({ t, off: isOff(t), start: startOf(t, linked) }));
     const on = list.filter((x) => !x.off);
     $('#fixedSub').textContent = list.length
       ? `켜짐 ${on.length} · 꺼짐 ${list.length - on.length} · 켜진 것 한 달 ${won(on.reduce((s, x) => s + x.t.amount, 0))}원`
       : '';
     const recent = Array.from({ length: 6 }, (_, i) => addYm(now, i - 5));
-    $('#fixedCards').innerHTML = list.length
-      ? list
-        .map(({ t, off, start }) => {
-          const m = fixedMeta(t);
-          const cur = start > now ? null : monthOf(t, now, linked).state;
-          const dots = recent
-            .map((ym) => {
-              const s = ym < start ? 'none' : monthOf(t, ym, linked).state;
-              return `<i class="${s}" title="${ymLong(ym)} · ${s === 'none' ? '시작 전' : STATE_NAME[s]}"></i>`;
-            })
-            .join('');
-          return (
-            `<button type="button" class="fx-card ${off ? 'off' : ''}" data-fx-open="${t.id}">` +
-            `<span class="fx-card-head">${m.emoji}<span class="fx-card-title">${esc(t.memo)}</span>` +
-            `<span class="fx-badge ${off ? 'off' : 'on'}">${off ? '꺼짐' : '켜짐'}</span></span>` +
-            `<span class="row-meta">${m.tags}</span>` +
-            `<span class="fx-card-amt">${won(t.amount)}원<small>매달 ${t.day}일</small></span>` +
-            `<span class="fx-card-foot"><span>이번 달 ${cur ? stateTag(cur) : `<span class="tag st-skip">${ymText(start)}부터</span>`}</span>` +
-            `<span class="fx-dots" aria-label="최근 6개월">${dots}</span></span>` +
-            `</button>`
-          );
-        })
-        .join('')
-      : `<p class="fx-empty">아직 고정지출이 없어요. '새 고정지출'로 만들어 보세요.</p>`;
+    const cards = (xs) => xs.map((x) => fxCardHtml(x, now, linked, recent)).join('');
+    const groups = fxGroups();
+    const box = $('#fixedCards');
+    box.classList.toggle('grouped', groups.length > 0);
+    if (!groups.length) {
+      box.innerHTML = list.length
+        ? `<div class="fx-grid" data-fx-drop="">${cards(list)}</div>`
+        : `<p class="fx-empty">아직 고정지출이 없어요. '새 고정지출'로 만들어 보세요.</p>`;
+      return;
+    }
+    const section = (g, xs) => {
+      const sum = xs.filter((x) => !x.off).reduce((s, x) => s + x.t.amount, 0);
+      return (
+        `<section class="fx-group ${g ? '' : 'rest'} ${xs.length ? '' : 'no-cards'}" data-fx-group="${g ? g.id : ''}">` +
+        `<header class="fx-group-head"${g ? ' draggable="true" title="끌어서 그룹 순서 바꾸기"' : ''}>` +
+        (g ? `<span class="fx-grip">${GRIP}</span>` : '') +
+        `<h2>${g ? esc(g.name) : '그룹 없음'}</h2>` +
+        `<small>${xs.length}개${sum ? ` · 켜진 것 한 달 ${won(sum)}원` : ''}</small>` +
+        (g
+          ? `<span class="fx-group-acts"><button type="button" class="btn small" data-fxg-rename>이름 바꾸기</button>` +
+            `<button type="button" class="btn small danger" data-fxg-del>삭제</button></span>`
+          : '') +
+        `</header>` +
+        `<div class="fx-grid" data-fx-drop="${g ? g.id : ''}">${cards(xs)}` +
+        `<p class="fx-drop-empty">${g ? '고정지출 카드를 여기로 끌어 놓으세요' : '그룹에서 빼려면 여기로 끌어 놓으세요'}</p></div>` +
+        `</section>`
+      );
+    };
+    box.innerHTML =
+      groups.map((g) => section(g, list.filter((x) => groupOf(x.t) === g.id))).join('') +
+      section(null, list.filter((x) => !groupOf(x.t)));
   }
 
   // 상세: 정보 · 월별 칸(연도마다 1~12월) · 그 아래 모든 달의 내역 (최신 달이 위)
@@ -2512,7 +2546,8 @@
     $('#fxdInfo').innerHTML =
       `<span>매달 <b>${t.day}일 ${esc(t.time || '09:00')}</b>${t.day >= 29 ? ' <small>(없는 달은 말일)</small>' : ''}</span>` +
       `<span>금액 <b>${won(t.amount)}원</b></span>` +
-      `<span>${ymText(start)}부터${off ? ` · ${ymText(off)}부터 꺼짐` : ''}</span>`;
+      `<span>${ymText(start)}부터${off ? ` · ${ymText(off)}부터 꺼짐` : ''}</span>` +
+      (groupOf(t) ? `<span>그룹 <b>${esc(fxGroups().find((g) => g.id === t.group).name)}</b></span>` : '');
 
     // 시작 달부터 이번 달까지 센다 (다가올 달은 빼고)
     const count = { use: 0, wait: 0, skip: 0 };
@@ -2657,13 +2692,183 @@
   }
 
   $('#fixedNew').addEventListener('click', () => openFixedEditor(null));
-  $('#fixedCards').addEventListener('click', (e) => {
+  const fxBox = $('#fixedCards');
+  fxBox.addEventListener('click', (e) => {
+    const sec = e.target.closest('.fx-group');
+    const g = sec && fxGroups().find((x) => x.id === sec.dataset.fxGroup);
+    if (g && e.target.closest('[data-fxg-rename]')) return renameGroup(g);
+    if (g && e.target.closest('[data-fxg-del]')) return deleteGroup(g);
     const b = e.target.closest('[data-fx-open]');
     if (!b) return;
     fxOpen = b.dataset.fxOpen;
     renderFixed();
     window.scrollTo(0, 0);
   });
+  fxBox.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.fx-card')) {
+      e.preventDefault();
+      e.target.click();
+    }
+  });
+
+  // ----- 그룹 만들기 · 이름 바꾸기 · 삭제
+  async function askGroupName(title, value, okLabel) {
+    const p = ask({
+      title,
+      body: `<input class="ask-input" id="askName" type="text" maxlength="30" placeholder="예: 구독, 통신, 보험" value="${esc(value)}">`,
+      buttons: [{ label: '취소', value: '' }, { label: okLabel, value: 'ok', cls: 'primary' }],
+    });
+    const input = $('#askName');
+    input.focus();
+    input.select();
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        $('#askFoot .btn.primary').click();
+      }
+    });
+    const v = await p;
+    const name = input.value.trim();
+    if (v !== 'ok' || !name || name === value) return null;
+    if (fxGroups().some((g) => g.name === name)) {
+      toast('같은 이름의 그룹이 이미 있어요');
+      return null;
+    }
+    return name;
+  }
+  $('#fixedGroupNew').addEventListener('click', async () => {
+    const name = await askGroupName('새 그룹', '', '만들기');
+    if (!name) return;
+    db.fgroups.push({ id: uid(), name });
+    save('고정지출 그룹 추가');
+    toast(`'${name}' 그룹을 만들었어요. 카드를 끌어다 넣어 보세요`);
+    renderFixed();
+  });
+  async function renameGroup(g) {
+    const name = await askGroupName('그룹 이름 바꾸기', g.name, '바꾸기');
+    if (!name) return;
+    g.name = name;
+    save('고정지출 그룹 이름 바꾸기');
+    renderFixed();
+  }
+  async function deleteGroup(g) {
+    const n = liveFixeds().filter((t) => groupOf(t) === g.id).length;
+    const v = await ask({
+      title: `'${g.name}' 그룹을 지울까요?`,
+      desc: n ? `안에 있는 고정지출 ${n}개는 지워지지 않고 '그룹 없음'으로 옮겨져요.` : '빈 그룹이에요.',
+      buttons: [{ label: '취소', value: '' }, { label: '삭제', value: 'del', cls: 'danger' }],
+    });
+    if (v !== 'del') return;
+    db.fixeds.forEach((t) => {
+      if (t.group === g.id) delete t.group;
+    });
+    db.fgroups = db.fgroups.filter((x) => x !== g);
+    save('고정지출 그룹 삭제');
+    toast('그룹을 지웠어요');
+    renderFixed();
+  }
+
+  // ----- 끌어서 옮기기: 카드(순서 · 그룹)와 그룹(순서)
+  // 끄는 동안 화면의 요소를 바로 옮겨 보여 주고, 놓으면 화면에 보이는 순서대로 저장한다. 바깥에 놓거나 Esc면 원래대로.
+  let fxDrag = null; // { kind: 'card' | 'group', el, dropped, until }
+  fxBox.addEventListener('dragstart', (e) => {
+    const card = e.target.closest('.fx-card[draggable]');
+    const head = !card && e.target.closest('.fx-group-head[draggable]');
+    if (!card && !head) return;
+    const el = card || head.parentElement;
+    fxDrag = { kind: card ? 'card' : 'group', el, dropped: false, until: 0 };
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', '');
+    // 끌리는 그림이 만들어진 뒤에 흐리게 한다
+    requestAnimationFrame(() => {
+      if (!fxDrag) return;
+      el.classList.add('dragging');
+      fxBox.classList.add(card ? 'drag-card' : 'drag-group');
+    });
+  });
+  // el 을 parent 안의 before 앞으로 옮기고, 자리가 바뀐 다른 요소들은 미끄러지듯 따라오게 한다
+  function fxMove(parent, el, before) {
+    if (before === el || (el.parentElement === parent && el.nextElementSibling === before)) return;
+    const items = [...fxBox.querySelectorAll(fxDrag.kind === 'card' ? '.fx-card' : '.fx-group')];
+    const first = new Map(items.map((x) => [x, x.getBoundingClientRect()]));
+    parent.insertBefore(el, before);
+    items.forEach((x) => {
+      if (x === el) return;
+      const a = first.get(x);
+      const b = x.getBoundingClientRect();
+      const dx = a.left - b.left;
+      const dy = a.top - b.top;
+      if (dx || dy) x.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
+    });
+    fxDrag.until = performance.now() + 170; // 움직이는 동안은 위치를 다시 재지 않는다 (왔다 갔다 하지 않게)
+  }
+  fxBox.addEventListener('dragover', (e) => {
+    if (!fxDrag) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (performance.now() < fxDrag.until) return;
+    if (fxDrag.kind === 'card') {
+      const grid = e.target.closest('.fx-grid');
+      if (!grid) return;
+      // 마우스보다 뒤에 있는 첫 카드(같은 줄이면 가운데보다 오른쪽, 아니면 아래 줄) 앞에 넣는다
+      const before =
+        [...grid.querySelectorAll('.fx-card')]
+          .filter((c) => c !== fxDrag.el)
+          .find((c) => {
+            const r = c.getBoundingClientRect();
+            return e.clientY < r.top || (e.clientY <= r.bottom && e.clientX < r.left + r.width / 2);
+          }) || grid.querySelector('.fx-drop-empty');
+      fxMove(grid, fxDrag.el, before);
+    } else {
+      const sec = e.target.closest('.fx-group');
+      if (!sec || sec === fxDrag.el) return;
+      const rest = sec.classList.contains('rest'); // '그룹 없음'은 늘 맨 아래
+      const r = sec.getBoundingClientRect();
+      fxMove(fxBox, fxDrag.el, !rest && e.clientY > r.top + r.height / 2 ? sec.nextElementSibling : sec);
+    }
+  });
+  fxBox.addEventListener('drop', (e) => {
+    if (!fxDrag) return;
+    e.preventDefault();
+    fxDrag.dropped = true;
+  });
+  fxBox.addEventListener('dragend', () => {
+    if (!fxDrag) return;
+    const { kind, dropped } = fxDrag;
+    fxDrag = null;
+    fxBox.classList.remove('drag-card', 'drag-group');
+    if (dropped) {
+      if (kind === 'card') saveCardOrder();
+      else saveGroupOrder();
+    }
+    renderFixed(); // 저장한 대로 (취소했으면 원래대로) 다시 그린다
+  });
+  function saveCardOrder() {
+    const cards = [...fxBox.querySelectorAll('.fx-card[data-fx-open]')];
+    const pos = new Map(cards.map((c, i) => [c.dataset.fxOpen, i]));
+    let movedTo = null;
+    cards.forEach((c) => {
+      const t = fixedById(c.dataset.fxOpen);
+      const g = c.closest('.fx-grid').dataset.fxDrop;
+      if (!t || groupOf(t) === g) return;
+      if (g) t.group = g;
+      else delete t.group;
+      movedTo = g;
+    });
+    db.fixeds = [
+      ...db.fixeds.filter((t) => pos.has(t.id)).sort((a, b) => pos.get(a.id) - pos.get(b.id)),
+      ...db.fixeds.filter((t) => !pos.has(t.id)),
+    ];
+    if (movedTo === null) return save('고정지출 순서 바꾸기');
+    save('고정지출 그룹 옮기기');
+    const g = fxGroups().find((x) => x.id === movedTo);
+    toast(g ? `'${g.name}' 그룹으로 옮겼어요` : "'그룹 없음'으로 옮겼어요");
+  }
+  function saveGroupOrder() {
+    const pos = new Map([...fxBox.querySelectorAll('.fx-group')].map((s, i) => [s.dataset.fxGroup, i]));
+    db.fgroups = [...db.fgroups].sort((a, b) => (pos.get(a.id) ?? 1e9) - (pos.get(b.id) ?? 1e9));
+    save('고정지출 그룹 순서 바꾸기');
+  }
   $('#fxdBack').addEventListener('click', () => {
     fxOpen = null;
     renderFixed();
@@ -2732,6 +2937,7 @@
     cat: $('#fxCat'),
     sub: $('#fxSub'),
     method: $('#fxMethod'),
+    group: $('#fxGroup'),
     err: $('#fxErr'),
   };
   let fxEditing = null; // 고치는 중인 템플릿 (새로 만들 때는 null)
@@ -2756,6 +2962,7 @@
     fx.cat.innerHTML = fxOptions(db.cats.filter((c) => c.type === 'expense'), (c) => `${c.emoji} ${c.name}`, t && t.catId);
     fxFillSubs(t && t.subId);
     fx.method.innerHTML = fxOptions(db.methods, (p) => p.name, t && t.methodId);
+    fx.group.innerHTML = fxOptions(fxGroups(), (g) => g.name, t && groupOf(t)).replace('>선택<', '>그룹 없음<');
     fx.err.hidden = true;
     fx.form.querySelectorAll('.bad').forEach((x) => x.classList.remove('bad'));
     fx.modal.showModal();
@@ -2801,6 +3008,8 @@
       day: Number(fx.day.value),
       time: fx.time.value,
     });
+    if (fxGroups().some((g) => g.id === fx.group.value)) t.group = fx.group.value;
+    else delete t.group;
     if (isNew) db.fixeds.push(t);
     save(isNew ? '고정지출 추가' : '고정지출 수정');
     toast(isNew ? '고정지출을 만들었어요' : '고정지출을 고쳤어요');

@@ -1363,9 +1363,25 @@ kbd {
 .sw.st-wait { box-shadow: inset 0 0 0 1.5px var(--fixed-solid); }
 .sw.st-skip { background: var(--line-strong); }
 
-/* 카드 목록 */
-.fx-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 14px; }
-.fx-cards .fx-empty { grid-column: 1 / -1; }
+/* 카드 목록 (그룹이 있으면 그룹마다) */
+.fx-board { display: flex; flex-direction: column; gap: 26px; }
+.fx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 14px; border-radius: var(--radius); }
+.fx-group-head { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 10px; padding: 0 4px; }
+.fx-group-head[draggable] { cursor: grab; }
+.fx-group-head h2 { margin: 0; font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-group-head small { flex: none; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fx-group.rest .fx-group-head h2 { color: var(--text-2); }
+.fx-grip { display: inline-flex; margin-left: -6px; color: var(--placeholder); }
+.fx-grip svg { width: 16px; height: 16px; fill: currentColor; }
+.fx-group-head:hover .fx-grip { color: var(--muted); }
+.fx-group-acts { display: flex; gap: 6px; margin-left: auto; opacity: 0; transition: opacity 0.15s; }
+.fx-group-head:hover .fx-group-acts, .fx-group-acts:focus-within { opacity: 1; }
+.fx-drop-empty { grid-column: 1 / -1; margin: 0; padding: 22px 0; border: 1px dashed var(--line); border-radius: var(--radius); text-align: center; font-size: 13px; color: var(--muted); }
+.fx-grid:has(.fx-card) > .fx-drop-empty { display: none; }
+.fx-board:not(.drag-card) .fx-group.rest.no-cards { display: none; }
+.fx-board.grouped.drag-card .fx-grid { min-height: 70px; outline: 1px dashed var(--line-2); outline-offset: 6px; }
+.fx-card.dragging, .fx-group.dragging { opacity: 0.35; }
+.fx-board.drag-card .fx-card:hover { background: var(--surface); border-color: var(--line-2); }
 .fx-card {
   display: flex;
   flex-direction: column;
@@ -1379,8 +1395,10 @@ kbd {
   color: var(--text);
   font: inherit;
   text-align: left;
+  cursor: pointer;
   transition: background-color 0.15s, border-color 0.15s;
 }
+.fx-card:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .fx-card:hover { background: var(--hover); border-color: var(--line-strong); }
 .fx-card-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .fx-card-title { flex: 1; min-width: 0; font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1580,6 +1598,8 @@ kbd {
 /* 고르기 창 */
 .ask-modal { width: min(520px, calc(100vw - 32px)); }
 .ask-body { padding: 14px 22px; }
+.ask-input { width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--input); color: var(--text); font: inherit; font-weight: 500; }
+.ask-input:focus { outline: 0; border-color: var(--brand); }
 .ask-body[hidden] + .fx-foot { border-top: 0; }
 .ask-note { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--text-2); }
 .ask-list { max-height: 260px; overflow-y: auto; border: 1px solid var(--line-2); border-radius: 8px; background: var(--card); }
