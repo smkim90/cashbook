@@ -64,7 +64,7 @@
   //              methodId, fixed (지출) | accountId (수입), skip (합계 제외, 켰을 때만 true로 들어 있다),
   //              fixedId (고정지출에서 넣은 내역이면 그 고정지출 id) }]
   // fixeds:   [{ id, memo, payee, amount, catId, subId, methodId, day, time, from, skips, off, offAt, hidden, group }]  고정지출 템플릿 (아래 '고정지출')
-  //            배열 순서가 고정지출 탭의 카드 순서, group 은 fgroups 의 id
+  //            group 은 fgroups 의 id (고정지출 탭의 카드는 결제일 순)
   // fgroups:  [{ id, name }]  고정지출 그룹 (배열 순서가 화면 순서)
   //
   // 데이터는 서버에 있다 (store.js → server.py). 시작할 때 받아 온 것을 그대로 쓰고,
@@ -2463,8 +2463,15 @@
   const groupOf = (t) => (t.group && fxGroups().some((g) => g.id === t.group) ? t.group : '');
   const GRIP = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="3.5" r="1.3"/><circle cx="10.5" cy="3.5" r="1.3"/><circle cx="5.5" cy="8" r="1.3"/><circle cx="10.5" cy="8" r="1.3"/><circle cx="5.5" cy="12.5" r="1.3"/><circle cx="10.5" cy="12.5" r="1.3"/></svg>';
 
-  // 카드 하나: 이번 달 상태와 최근 6개월 칸
-  function fxCardHtml({ t, off, start }, now, linked, recent) {
+  // 보는 방식: 그룹별 보기(기본) 또는 결제일 순으로만. 이 브라우저에만 기억한다
+  let fxGroupView = true;
+  try {
+    fxGroupView = localStorage.getItem('cashbook.fxGroupView') !== 'off';
+  } catch (e) {}
+  const fxKey = (t) => t.day * 10000 + Number((t.time || '09:00').replace(':', '')); // 결제일 → 시간 순
+
+  // 카드 하나: 이번 달 상태와 최근 6개월 칸. drag 면 끌어서 다른 그룹으로 옮길 수 있다
+  function fxCardHtml({ t, off, start }, now, linked, recent, drag) {
     const m = fixedMeta(t);
     const cur = start > now ? null : monthOf(t, now, linked).state;
     const dots = recent
@@ -2474,7 +2481,7 @@
       })
       .join('');
     return (
-      `<div class="fx-card ${off ? 'off' : ''} ${cur && !off ? `cur-${cur}` : ''}" role="button" tabindex="0" draggable="true" data-fx-open="${t.id}">` +
+      `<div class="fx-card ${off ? 'off' : ''} ${cur && !off ? `cur-${cur}` : ''}" role="button" tabindex="0"${drag ? ' draggable="true"' : ''} data-fx-key="${fxKey(t)}" data-fx-open="${t.id}">` +
       `<span class="fx-card-head">${m.emoji}<span class="fx-card-title">${esc(t.memo)}</span>` +
       `<span class="fx-badge ${off ? 'off' : 'on'}">${off ? '꺼짐' : '켜짐'}</span></span>` +
       `<span class="row-meta">${m.tags}</span>` +
@@ -2485,21 +2492,27 @@
     );
   }
 
-  // 목록: 그룹이 없으면 카드만, 있으면 그룹마다 묶고 맨 아래에 '그룹 없음'. 카드 순서는 db.fixeds 순서 (끌어서 바꾼다)
+  // 목록: 카드는 늘 결제일(1일 → 31일) · 시간 순.
+  // 그룹별 보기면 그룹마다 묶고 맨 아래에 '그룹 없음', 아니면(또는 그룹이 없으면) 카드만.
   function renderFixedCards() {
     const now = thisYm();
     const linked = linkedMap();
-    const list = liveFixeds().map((t) => ({ t, off: isOff(t), start: startOf(t, linked) }));
+    const list = liveFixeds()
+      .map((t) => ({ t, off: isOff(t), start: startOf(t, linked) }))
+      .sort((a, b) => fxKey(a.t) - fxKey(b.t) || a.t.memo.localeCompare(b.t.memo, 'ko'));
     const on = list.filter((x) => !x.off);
     $('#fixedSub').textContent = list.length
       ? `켜짐 ${on.length} · 꺼짐 ${list.length - on.length} · 켜진 것 한 달 ${won(on.reduce((s, x) => s + x.t.amount, 0))}원`
       : '';
     const recent = Array.from({ length: 6 }, (_, i) => addYm(now, i - 5));
-    const cards = (xs) => xs.map((x) => fxCardHtml(x, now, linked, recent)).join('');
     const groups = fxGroups();
+    const grouped = fxGroupView && groups.length > 0;
+    const cards = (xs) => xs.map((x) => fxCardHtml(x, now, linked, recent, grouped)).join('');
+    $('#fxGroupView').checked = fxGroupView;
+    $('#fixedGroupNew').hidden = !fxGroupView;
     const box = $('#fixedCards');
-    box.classList.toggle('grouped', groups.length > 0);
-    if (!groups.length) {
+    box.classList.toggle('grouped', grouped);
+    if (!grouped) {
       box.innerHTML = list.length
         ? `<div class="fx-grid" data-fx-drop="">${cards(list)}</div>`
         : `<p class="fx-empty">아직 고정지출이 없어요. '새 고정지출'로 만들어 보세요.</p>`;
@@ -2692,6 +2705,13 @@
   }
 
   $('#fixedNew').addEventListener('click', () => openFixedEditor(null));
+  $('#fxGroupView').addEventListener('change', (e) => {
+    fxGroupView = e.target.checked;
+    try {
+      localStorage.setItem('cashbook.fxGroupView', fxGroupView ? 'on' : 'off');
+    } catch (err) {}
+    renderFixedCards();
+  });
   const fxBox = $('#fixedCards');
   fxBox.addEventListener('click', (e) => {
     const sec = e.target.closest('.fx-group');
@@ -2768,7 +2788,7 @@
     renderFixed();
   }
 
-  // ----- 끌어서 옮기기: 카드(순서 · 그룹)와 그룹(순서)
+  // ----- 끌어서 옮기기 (그룹별 보기에서만): 카드는 다른 그룹으로, 그룹은 순서를
   // 끄는 동안 화면의 요소를 바로 옮겨 보여 주고, 놓으면 화면에 보이는 순서대로 저장한다. 바깥에 놓거나 Esc면 원래대로.
   let fxDrag = null; // { kind: 'card' | 'group', el, dropped, until }
   fxBox.addEventListener('dragstart', (e) => {
@@ -2809,15 +2829,12 @@
     if (performance.now() < fxDrag.until) return;
     if (fxDrag.kind === 'card') {
       const grid = e.target.closest('.fx-grid');
-      if (!grid) return;
-      // 마우스보다 뒤에 있는 첫 카드(같은 줄이면 가운데보다 오른쪽, 아니면 아래 줄) 앞에 넣는다
+      if (!grid || grid === fxDrag.el.parentElement) return;
+      // 그룹 안은 결제일 순이므로 그 순서에 맞는 자리에 넣는다
+      const key = Number(fxDrag.el.dataset.fxKey);
       const before =
-        [...grid.querySelectorAll('.fx-card')]
-          .filter((c) => c !== fxDrag.el)
-          .find((c) => {
-            const r = c.getBoundingClientRect();
-            return e.clientY < r.top || (e.clientY <= r.bottom && e.clientX < r.left + r.width / 2);
-          }) || grid.querySelector('.fx-drop-empty');
+        [...grid.querySelectorAll('.fx-card')].find((c) => c !== fxDrag.el && Number(c.dataset.fxKey) > key) ||
+        grid.querySelector('.fx-drop-empty');
       fxMove(grid, fxDrag.el, before);
     } else {
       const sec = e.target.closest('.fx-group');
@@ -2838,16 +2855,14 @@
     fxDrag = null;
     fxBox.classList.remove('drag-card', 'drag-group');
     if (dropped) {
-      if (kind === 'card') saveCardOrder();
+      if (kind === 'card') saveCardGroup();
       else saveGroupOrder();
     }
     renderFixed(); // 저장한 대로 (취소했으면 원래대로) 다시 그린다
   });
-  function saveCardOrder() {
-    const cards = [...fxBox.querySelectorAll('.fx-card[data-fx-open]')];
-    const pos = new Map(cards.map((c, i) => [c.dataset.fxOpen, i]));
+  function saveCardGroup() {
     let movedTo = null;
-    cards.forEach((c) => {
+    fxBox.querySelectorAll('.fx-card[data-fx-open]').forEach((c) => {
       const t = fixedById(c.dataset.fxOpen);
       const g = c.closest('.fx-grid').dataset.fxDrop;
       if (!t || groupOf(t) === g) return;
@@ -2855,11 +2870,7 @@
       else delete t.group;
       movedTo = g;
     });
-    db.fixeds = [
-      ...db.fixeds.filter((t) => pos.has(t.id)).sort((a, b) => pos.get(a.id) - pos.get(b.id)),
-      ...db.fixeds.filter((t) => !pos.has(t.id)),
-    ];
-    if (movedTo === null) return save('고정지출 순서 바꾸기');
+    if (movedTo === null) return;
     save('고정지출 그룹 옮기기');
     const g = fxGroups().find((x) => x.id === movedTo);
     toast(g ? `'${g.name}' 그룹으로 옮겼어요` : "'그룹 없음'으로 옮겼어요");

@@ -264,7 +264,12 @@
     <div id="fixedListView">
       <header class="ledger-head">
         <h1 class="page-title">고정지출 <small id="fixedSub"></small></h1>
-        <div class="fxd-acts">
+        <div class="fxd-acts fx-list-acts">
+          <label class="with-skip-row" title="끄면 그룹 없이 결제일 순으로만 봅니다">
+            <span>그룹별 보기</span>
+            <input type="checkbox" id="fxGroupView">
+            <span class="switch" aria-hidden="true"></span>
+          </label>
           <button type="button" class="btn" id="fixedGroupNew">그룹 추가</button>
           <button type="button" class="btn primary" id="fixedNew">새 고정지출</button>
         </div>
