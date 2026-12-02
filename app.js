@@ -2532,7 +2532,6 @@
       return;
     }
     const section = (g, xs) => {
-      const sum = xs.filter((x) => !x.off).reduce((s, x) => s + x.t.amount, 0);
       return (
         `<section class="fx-group ${g ? '' : 'rest'} ${xs.length ? '' : 'no-cards'}" data-fx-group="${g ? g.id : ''}">` +
         `<header class="fx-group-head"${g && fxEdit ? ' draggable="true" title="끌어서 그룹 순서 바꾸기"' : ''}>` +
@@ -2543,7 +2542,6 @@
             `<button type="button" class="icon-btn sm" data-fxg-rename title="이름 바꾸기" aria-label="이름 바꾸기">${ICON_EDIT}</button>` +
             `<button type="button" class="icon-btn sm danger" data-fxg-del title="그룹 삭제" aria-label="그룹 삭제">${ICON_TRASH}</button></span>`
           : '') +
-        `<small>${xs.length}개${sum ? ` · 켜진 것 한 달 ${won(sum)}원` : ''}</small>` +
         `</header>` +
         `<div class="fx-grid" data-fx-drop="${g ? g.id : ''}">${cards(xs)}` +
         `<p class="fx-drop-empty">${fxEdit ? (g ? '고정지출 카드를 여기로 끌어 놓으세요' : '그룹에서 빼려면 여기로 끌어 놓으세요') : '비어 있는 그룹이에요'}</p></div>` +
