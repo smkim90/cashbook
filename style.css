@@ -1381,7 +1381,7 @@ kbd {
 .fx-board:not(.drag-card) .fx-group.rest.no-cards { display: none; }
 .fx-board.grouped.drag-card .fx-grid { min-height: 70px; outline: 1px dashed var(--line-2); outline-offset: 6px; }
 .fx-card.dragging, .fx-group.dragging { opacity: 0.35; }
-.fx-board.drag-card .fx-card:hover { background: var(--surface); border-color: var(--line-2); }
+.fx-board.drag-card .fx-card:hover { background: var(--fx-bg, var(--surface)); border-color: var(--line-2); }
 .fx-card {
   display: flex;
   flex-direction: column;
@@ -1390,7 +1390,7 @@ kbd {
   padding: 16px 18px 14px;
   border: 1px solid var(--line-2);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--fx-bg, var(--surface));
   box-shadow: var(--shadow);
   color: var(--text);
   font: inherit;
@@ -1398,8 +1398,11 @@ kbd {
   cursor: pointer;
   transition: background-color 0.15s, border-color 0.15s;
 }
+/* 이번 달 상태에 따라 배경을 아주 살짝: 사용은 초록, 대기는 노랑 */
+.fx-card.cur-use { --fx-bg: color-mix(in srgb, var(--surface) 95%, #34d399); --fx-bg-hover: color-mix(in srgb, var(--hover) 93%, #34d399); }
+.fx-card.cur-wait { --fx-bg: color-mix(in srgb, var(--surface) 95%, #fbbf24); --fx-bg-hover: color-mix(in srgb, var(--hover) 93%, #fbbf24); }
 .fx-card:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.fx-card:hover { background: var(--hover); border-color: var(--line-strong); }
+.fx-card:hover { background: var(--fx-bg-hover, var(--hover)); border-color: var(--line-strong); }
 .fx-card-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .fx-card-title { flex: 1; min-width: 0; font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fx-card .row-meta { margin-top: 0; }

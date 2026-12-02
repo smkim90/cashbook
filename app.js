@@ -2474,7 +2474,7 @@
       })
       .join('');
     return (
-      `<div class="fx-card ${off ? 'off' : ''}" role="button" tabindex="0" draggable="true" data-fx-open="${t.id}">` +
+      `<div class="fx-card ${off ? 'off' : ''} ${cur && !off ? `cur-${cur}` : ''}" role="button" tabindex="0" draggable="true" data-fx-open="${t.id}">` +
       `<span class="fx-card-head">${m.emoji}<span class="fx-card-title">${esc(t.memo)}</span>` +
       `<span class="fx-badge ${off ? 'off' : 'on'}">${off ? '꺼짐' : '켜짐'}</span></span>` +
       `<span class="row-meta">${m.tags}</span>` +
