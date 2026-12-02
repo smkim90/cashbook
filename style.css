@@ -1416,9 +1416,20 @@ kbd {
   cursor: pointer;
   transition: background-color 0.15s, border-color 0.15s;
 }
-/* 이번 달 상태에 따라 배경을 아주 살짝: 사용은 초록, 대기는 노랑 */
-.fx-card.cur-use { --fx-bg: color-mix(in srgb, var(--surface) 95%, #34d399); --fx-bg-hover: color-mix(in srgb, var(--hover) 93%, #34d399); }
-.fx-card.cur-wait { --fx-bg: color-mix(in srgb, var(--surface) 95%, #fbbf24); --fx-bg-hover: color-mix(in srgb, var(--hover) 93%, #fbbf24); }
+/* 이번 달 상태: 카드 왼쪽 색 띠 (사용 초록 · 대기 노랑 · 미사용 회색, 중지된 것은 없음) */
+.fx-card { position: relative; }
+.fx-card.cur-use::before, .fx-card.cur-wait::before, .fx-card.cur-skip::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  left: -1px;
+  width: 4px;
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+.fx-card.cur-use::before { background: var(--brand-solid); }
+.fx-card.cur-wait::before { background: var(--fixed-solid); }
+.fx-card.cur-skip::before { background: var(--line-strong); }
 .fx-card:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .fx-card:hover { background: var(--fx-bg-hover, var(--hover)); border-color: var(--line-strong); }
 .fx-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
