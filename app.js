@@ -2477,29 +2477,27 @@
     const dots = recent
       .map((ym) => {
         const s = ym < start ? 'none' : monthOf(t, ym, linked).state;
-        return `<i class="${s}" title="${ymLong(ym)} · ${s === 'none' ? '시작 전' : STATE_NAME[s]}"></i>`;
+        return `<i class="${s}" data-tip="${Number(ym.slice(5))}월 ${s === 'none' ? '시작 전' : STATE_NAME[s]}"></i>`;
       })
       .join('');
     return (
-      `<div class="fx-card ${off ? 'off' : ''} ${cur && !off ? `cur-${cur}` : ''}" role="button" tabindex="0"${drag ? ' draggable="true"' : ''} data-fx-key="${fxKey(t)}" data-fx-open="${t.id}">` +
+      `<div class="fx-card ${off ? 'off' : ''} ${cur && !off ? `cur-${cur}` : ''}" role="button" tabindex="0"${drag ? ' draggable="true"' : ''} data-fx-key="${(off ? 1e6 : 0) + fxKey(t)}" data-fx-open="${t.id}">` +
       `<span class="fx-card-head">${m.emoji}<span class="fx-card-title">${esc(t.memo)}</span>` +
       `<span class="fx-badge ${off ? 'off' : 'on'}">${off ? '꺼짐' : '켜짐'}</span></span>` +
-      `<span class="row-meta">${m.tags}</span>` +
       `<span class="fx-card-amt">${won(t.amount)}원<small>매달 ${t.day}일</small></span>` +
-      `<span class="fx-card-foot"><span>이번 달 ${cur ? stateTag(cur) : `<span class="tag st-skip">${ymText(start)}부터</span>`}</span>` +
-      `<span class="fx-dots" aria-label="최근 6개월">${dots}</span></span>` +
+      `<span class="fx-card-foot"><span class="fx-dots" aria-label="최근 6개월">${dots}</span></span>` +
       `</div>`
     );
   }
 
-  // 목록: 카드는 늘 결제일(1일 → 31일) · 시간 순.
+  // 목록: 카드는 켜진 것 먼저, 그다음 결제일(1일 → 31일) · 시간 순.
   // 그룹별 보기면 그룹마다 묶고 맨 아래에 '그룹 없음', 아니면(또는 그룹이 없으면) 카드만.
   function renderFixedCards() {
     const now = thisYm();
     const linked = linkedMap();
     const list = liveFixeds()
       .map((t) => ({ t, off: isOff(t), start: startOf(t, linked) }))
-      .sort((a, b) => fxKey(a.t) - fxKey(b.t) || a.t.memo.localeCompare(b.t.memo, 'ko'));
+      .sort((a, b) => !!a.off - !!b.off || fxKey(a.t) - fxKey(b.t) || a.t.memo.localeCompare(b.t.memo, 'ko'));
     const on = list.filter((x) => !x.off);
     $('#fixedSub').textContent = list.length
       ? `켜짐 ${on.length} · 꺼짐 ${list.length - on.length} · 켜진 것 한 달 ${won(on.reduce((s, x) => s + x.t.amount, 0))}원`
@@ -2830,7 +2828,7 @@
     if (fxDrag.kind === 'card') {
       const grid = e.target.closest('.fx-grid');
       if (!grid || grid === fxDrag.el.parentElement) return;
-      // 그룹 안은 결제일 순이므로 그 순서에 맞는 자리에 넣는다
+      // 그룹 안은 (켜진 것 먼저) 결제일 순이므로 그 순서에 맞는 자리에 넣는다
       const key = Number(fxDrag.el.dataset.fxKey);
       const before =
         [...grid.querySelectorAll('.fx-card')].find((c) => c !== fxDrag.el && Number(c.dataset.fxKey) > key) ||
