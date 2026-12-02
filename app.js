@@ -2470,9 +2470,9 @@
   } catch (e) {}
   const fxKey = (t) => t.day * 10000 + Number((t.time || '09:00').replace(':', '')); // 결제일 → 시간 순
 
-  // 카드 하나: 왼쪽 아래에 이번 달부터 거꾸로 최대 5개월 칸 (시작 전 달은 없음). drag 면 끌어서 다른 그룹으로 옮길 수 있다
+  // 카드 하나 (두 줄): 결제일 · 이름 · 중지 칩 / 금액 · 이번 달부터 거꾸로 최대 5개월 칸 (시작 전 달은 없음)
+  // drag 면 끌어서 다른 그룹으로 옮길 수 있다
   function fxCardHtml({ t, off, start }, now, linked, drag) {
-    const m = fixedMeta(t);
     const cur = start > now ? null : monthOf(t, now, linked).state;
     const dots = Array.from({ length: 5 }, (_, i) => addYm(now, -i))
       .filter((ym) => ym >= start)
@@ -2483,10 +2483,10 @@
       .join('');
     return (
       `<div class="fx-card ${off ? 'off' : ''} ${cur && !off ? `cur-${cur}` : ''}" role="button" tabindex="0"${drag ? ' draggable="true"' : ''} data-fx-key="${(off ? 1e6 : 0) + fxKey(t)}" data-fx-open="${t.id}">` +
-      `<span class="fx-card-head">${m.emoji}<span class="fx-card-title">${esc(t.memo)}</span>` +
+      `<span class="fx-card-head"><span class="fx-day">${t.day}일</span><span class="fx-card-title">${esc(t.memo)}</span>` +
       (off ? `<span class="fx-badge off">중지</span>` : '') + `</span>` +
-      `<span class="fx-card-amt">${won(t.amount)}원<small>매달 ${t.day}일</small></span>` +
-      `<span class="fx-card-foot">${dots ? `<span class="fx-dots" aria-label="최근 달">${dots}</span>` : `${ymText(start)}부터`}</span>` +
+      `<span class="fx-card-amt">${won(t.amount)}원` +
+      (dots ? `<span class="fx-dots" aria-label="최근 달">${dots}</span>` : `<small>${ymText(start)}부터</small>`) + `</span>` +
       `</div>`
     );
   }
