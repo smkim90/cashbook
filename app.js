@@ -2470,22 +2470,23 @@
   } catch (e) {}
   const fxKey = (t) => t.day * 10000 + Number((t.time || '09:00').replace(':', '')); // 결제일 → 시간 순
 
-  // 카드 하나: 이번 달 상태와 최근 6개월 칸. drag 면 끌어서 다른 그룹으로 옮길 수 있다
-  function fxCardHtml({ t, off, start }, now, linked, recent, drag) {
+  // 카드 하나: 왼쪽 아래에 이번 달부터 거꾸로 최대 5개월 칸 (시작 전 달은 없음). drag 면 끌어서 다른 그룹으로 옮길 수 있다
+  function fxCardHtml({ t, off, start }, now, linked, drag) {
     const m = fixedMeta(t);
     const cur = start > now ? null : monthOf(t, now, linked).state;
-    const dots = recent
+    const dots = Array.from({ length: 5 }, (_, i) => addYm(now, -i))
+      .filter((ym) => ym >= start)
       .map((ym) => {
-        const s = ym < start ? 'none' : monthOf(t, ym, linked).state;
-        return `<i class="${s}" data-tip="${Number(ym.slice(5))}월 ${s === 'none' ? '시작 전' : STATE_NAME[s]}"></i>`;
+        const s = monthOf(t, ym, linked).state;
+        return `<i class="${s}" data-tip="${Number(ym.slice(5))}월 ${STATE_NAME[s]}"></i>`;
       })
       .join('');
     return (
       `<div class="fx-card ${off ? 'off' : ''} ${cur && !off ? `cur-${cur}` : ''}" role="button" tabindex="0"${drag ? ' draggable="true"' : ''} data-fx-key="${(off ? 1e6 : 0) + fxKey(t)}" data-fx-open="${t.id}">` +
       `<span class="fx-card-head">${m.emoji}<span class="fx-card-title">${esc(t.memo)}</span>` +
-      `<span class="fx-badge ${off ? 'off' : 'on'}">${off ? '꺼짐' : '켜짐'}</span></span>` +
+      (off ? `<span class="fx-badge off">중지</span>` : '') + `</span>` +
       `<span class="fx-card-amt">${won(t.amount)}원<small>매달 ${t.day}일</small></span>` +
-      `<span class="fx-card-foot"><span class="fx-dots" aria-label="최근 6개월">${dots}</span></span>` +
+      `<span class="fx-card-foot">${dots ? `<span class="fx-dots" aria-label="최근 달">${dots}</span>` : `${ymText(start)}부터`}</span>` +
       `</div>`
     );
   }
@@ -2500,12 +2501,11 @@
       .sort((a, b) => !!a.off - !!b.off || fxKey(a.t) - fxKey(b.t) || a.t.memo.localeCompare(b.t.memo, 'ko'));
     const on = list.filter((x) => !x.off);
     $('#fixedSub').textContent = list.length
-      ? `켜짐 ${on.length} · 꺼짐 ${list.length - on.length} · 켜진 것 한 달 ${won(on.reduce((s, x) => s + x.t.amount, 0))}원`
+      ? `켜짐 ${on.length} · 중지 ${list.length - on.length} · 켜진 것 한 달 ${won(on.reduce((s, x) => s + x.t.amount, 0))}원`
       : '';
-    const recent = Array.from({ length: 6 }, (_, i) => addYm(now, i - 5));
     const groups = fxGroups();
     const grouped = fxGroupView && groups.length > 0;
-    const cards = (xs) => xs.map((x) => fxCardHtml(x, now, linked, recent, grouped)).join('');
+    const cards = (xs) => xs.map((x) => fxCardHtml(x, now, linked, grouped)).join('');
     $('#fxGroupView').checked = fxGroupView;
     $('#fixedGroupNew').hidden = !fxGroupView;
     const box = $('#fixedCards');
@@ -2552,12 +2552,12 @@
     $('#fxdHead').innerHTML =
       m.emoji +
       `<span class="row-main"><span class="fxd-title">${esc(t.memo)}</span><span class="row-meta">${m.tags}</span></span>` +
-      `<span class="fx-badge ${off ? 'off' : 'on'}">${off ? '꺼짐' : '켜짐'}</span>`;
+      (off ? `<span class="fx-badge off">중지</span>` : '');
     $('#fxdToggle').textContent = off ? '켜기' : '끄기';
     $('#fxdInfo').innerHTML =
       `<span>매달 <b>${t.day}일 ${esc(t.time || '09:00')}</b>${t.day >= 29 ? ' <small>(없는 달은 말일)</small>' : ''}</span>` +
       `<span>금액 <b>${won(t.amount)}원</b></span>` +
-      `<span>${ymText(start)}부터${off ? ` · ${ymText(off)}부터 꺼짐` : ''}</span>` +
+      `<span>${ymText(start)}부터${off ? ` · ${ymText(off)}부터 중지` : ''}</span>` +
       (groupOf(t) ? `<span>그룹 <b>${esc(fxGroups().find((g) => g.id === t.group).name)}</b></span>` : '');
 
     // 시작 달부터 이번 달까지 센다 (다가올 달은 빼고)
