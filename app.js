@@ -1184,24 +1184,32 @@
     // 지출은 셋으로 나눈다: 변동지출(줄 끝 버튼) → 고정지출(고정지출에서 넣은 것) → 나머지는 생활지출
     const inc = sumOf(cur, 'income', true);
     const exp = sumOf(cur, 'expense', true);
-    const kind = { fixed: 0, life: 0, vary: 0 };
-    cur.forEach((e) => {
-      if (e.type === 'expense') kind[e.skip ? 'vary' : e.fixed || e.fixedId ? 'fixed' : 'life'] += e.amount;
-    });
+    const kindsOf = (list) => {
+      const k = { fixed: 0, life: 0, vary: 0 };
+      list.forEach((e) => {
+        if (e.type === 'expense') k[e.skip ? 'vary' : e.fixed || e.fixedId ? 'fixed' : 'life'] += e.amount;
+      });
+      return k;
+    };
+    const kind = kindsOf(cur);
+    const kindPrev = kindsOf(prev);
     const vsPrev = (now, before) => `지난달보다 ${signed(now - before)}`;
-    const share = (n) => (exp ? `지출의 ${pct(n, exp)}` : '지출 없음');
     const tile = (k, v, sub, cls = '') =>
       `<div class="sum-card kpi"><div class="k">${k}</div><div class="v ${cls}">${v}</div><div class="sub">${sub}</div></div>`;
+    // 남는 돈: 플러스면 초록, 마이너스면 빨강 (플러스 기호는 붙이지 않는다)
+    const net = (n) => [signed(n).replace('+', ''), n > 0 ? 'plus' : n < 0 ? 'minus' : ''];
+    const [netAll, netAllCls] = net(inc - exp);
+    const [netBase, netBaseCls] = net(inc - kind.fixed - kind.life);
     $('#kpis').innerHTML =
-      `<div class="kpi-row r3">` +
-      tile('수입', `${inc ? '+' : ''}${won(inc)}원`, vsPrev(inc, sumOf(prev, 'income', true)), 'income') +
-      tile('수입 − 지출합계', signed(inc - exp).replace('+', ''), '모든 지출을 뺀 금액') +
-      tile('수입 − (고정 + 생활)', signed(inc - kind.fixed - kind.life).replace('+', ''), '변동지출을 빼기 전 남는 금액') +
-      `</div><div class="kpi-row r4">` +
-      tile('지출합계', `${exp ? '-' : ''}${won(exp)}원`, vsPrev(exp, sumOf(prev, 'expense', true))) +
-      tile('고정지출', `${won(kind.fixed)}원`, share(kind.fixed)) +
-      tile('생활지출', `${won(kind.life)}원`, share(kind.life)) +
-      tile('변동지출', `${won(kind.vary)}원`, share(kind.vary)) +
+      `<div class="kpi-row">` +
+      tile('수입', `${won(inc)}원`, vsPrev(inc, sumOf(prev, 'income', true))) +
+      tile('이번달 순수익', netAll, '수입 − 지출합계', netAllCls) +
+      tile('이번달 수익 <small>(변동지출 제외했다면)</small>', netBase, '수입 − (지출합계 − 변동지출)', netBaseCls) +
+      `</div><div class="kpi-row">` +
+      tile('지출합계', `${won(exp)}원`, vsPrev(exp, sumOf(prev, 'expense', true))) +
+      tile('고정지출', `${won(kind.fixed)}원`, vsPrev(kind.fixed, kindPrev.fixed)) +
+      tile('생활지출', `${won(kind.life)}원`, vsPrev(kind.life, kindPrev.life)) +
+      tile('변동지출', `${won(kind.vary)}원`, vsPrev(kind.vary, kindPrev.vary)) +
       `</div>`;
 
     // --- 카테고리별 / 수단별 (고른 종류만)
