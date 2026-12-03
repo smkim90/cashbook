@@ -187,14 +187,15 @@
         <div class="bars" id="catBars"></div>
       </section>
       <div class="stats-col">
+        <!-- 지출 구성 (고정 · 생활 · 변동). 위 카드처럼 늘 모든 지출로 센다 -->
         <section class="scard">
-          <h2><span id="payTitle"></span></h2>
-          <div class="bars narrow" id="payBars"></div>
+          <h2><span>지출 구성</span><span class="scard-total" id="kindTotal"></span></h2>
+          <div class="kind-pie" id="kindPie"></div>
         </section>
-        <!-- 이 달의 고정지출 내역만 (지출을 볼 때만 표시) -->
-        <section class="scard" id="fixedCard">
-          <h2><span class="label k-fixed">고정지출</span><span class="scard-total" id="fixedTotal"></span></h2>
-          <div class="fixed-list" id="fixedList"></div>
+        <!-- 지난달과 금액이 달라진 고정지출 -->
+        <section class="scard">
+          <h2><span>고정지출 변동 내역 <small>지난달 대비</small></span></h2>
+          <div class="fixed-diff" id="fixedDiff"></div>
         </section>
       </div>
     </div>

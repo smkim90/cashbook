@@ -1212,12 +1212,10 @@
     const catById = new Map(db.cats.map((c) => [c.id, c]));
     $('#catTitle').textContent = `카테고리별 ${typeName}`;
     $('#catTotal').textContent = whole ? `${won(whole)}원` : '';
-    $('#payTitle').textContent = `${statsType === 'expense' ? '수단' : '계좌'}별 ${typeName}`;
 
     const empty = `<p class="stats-empty">이 달에는 ${typeName} 내역이 없어요.</p>`;
     if (!typed.length) {
       $('#catBars').innerHTML = empty;
-      $('#payBars').innerHTML = empty;
     } else {
       // 대분류 → 소분류 합계
       const groups = new Map();
@@ -1268,52 +1266,70 @@
           return head + subs;
         })
         .join('');
-
-      const list = statsType === 'expense' ? db.methods : db.accounts;
-      const pays = new Map();
-      for (const e of typed) {
-        const p = list.find((x) => x.id === (statsType === 'expense' ? e.methodId : e.accountId));
-        const key = p ? p.id : '';
-        pays.set(key, { id: key, name: p ? p.name : '미지정', total: (pays.get(key) ? pays.get(key).total : 0) + amt(e) });
-      }
-      const paySorted = [...pays.values()].sort((a, b) => b.total - a.total);
-      const payMax = paySorted[0].total;
-      $('#payBars').innerHTML = paySorted
-        .map(
-          (x) =>
-            `<button type="button" class="bar-row" data-pay="${x.id}" title="내역 보기"><span class="bar-name">${esc(x.name)}</span>` +
-            `<span class="bar-track"><span class="bar" style="width:${payMax ? (x.total / payMax) * 100 : 0}%"></span></span>` +
-            `<span class="bar-val">${won(x.total)}원</span><span class="bar-pct">${pct(x.total, whole)}</span></button>`,
-        )
-        .join('');
     }
 
-    // --- 고정지출: 이 달에 고정지출로 표시한 내역만, 금액 큰 순 (변동지출로 표시한 것도 제자리에 나오고, 스위치를 꺼 두면 합계에서만 빠진다)
-    const fixedList = cur
-      .filter((e) => e.type === 'expense' && e.fixed)
-      .sort((a, b) => b.amount - a.amount || (a.at < b.at ? -1 : 1));
-    $('#fixedCard').hidden = statsType !== 'expense';
-    const fixedCounted = fixedList.filter(counts);
-    $('#fixedTotal').textContent = fixedList.length ? `${won(fixedCounted.reduce((a, e) => a + e.amount, 0))}원 (${fixedCounted.length}건)` : '';
-    const smallRow = (e) => {
-      const cat = catById.get(e.catId);
-      const sub = cat && cat.subs.find((x) => x.id === e.subId);
-      const pay = ((e.type === 'expense' ? db.methods : db.accounts).find((x) => x.id === (e.type === 'expense' ? e.methodId : e.accountId)) || {}).name;
-      const meta =
-        (e.payee ? `<span class="tag payee">${esc(e.payee)}</span>` : '') +
-        (cat ? `<span class="tag cat">${esc(cat.name)}${sub ? ` · ${esc(sub.name)}` : ''}</span>` : '') +
-        (pay ? `<span class="tag pay">${esc(pay)}</span>` : '') +
-        (e.skip ? skipTag(e) : '');
-      return (
-        `<div class="f-row ${e.skip ? 'skipped' : ''}"><span class="f-date">${fromISO(e.at).getDate()}일</span>` +
-        `<span class="row-main"><span class="row-title ${e.memo ? '' : 'none'}">${e.memo ? esc(e.memo) : '내역 없음'}</span>` +
-        (meta ? `<span class="row-meta">${meta}</span>` : '') +
-        `</span><span class="row-amt">${won(e.amount)}원</span>${skipBtn(e)}</div>`
-      );
+    // --- 지출 구성: 고정 · 생활 · 변동 도넛 (위 카드처럼 늘 모든 지출로 센다)
+    const KINDS = [
+      ['fixed', '고정지출', 'var(--fixed-solid)'],
+      ['life', '생활지출', 'var(--brand-solid)'],
+      ['vary', '변동지출', 'var(--vary-solid)'],
+    ];
+    $('#kindTotal').textContent = exp ? `${won(exp)}원` : '';
+    if (!exp) {
+      $('#kindPie').innerHTML = `<p class="stats-empty">이 달에는 지출 내역이 없어요.</p>`;
+    } else {
+      const R = 52;
+      const C = 2 * Math.PI * R;
+      let at = 0;
+      const rings = KINDS.map(([k, , color]) => {
+        const len = (kind[k] / exp) * C;
+        const ring = len
+          ? `<circle cx="70" cy="70" r="${R}" fill="none" stroke="${color}" stroke-width="22" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-at}"/>`
+          : '';
+        at += len;
+        return ring;
+      }).join('');
+      $('#kindPie').innerHTML =
+        `<svg class="kind-donut" viewBox="0 0 140 140" role="img" aria-label="${KINDS.map(([k, n]) => `${n} ${won(kind[k])}원`).join(', ')}">` +
+        `<g transform="rotate(-90 70 70)">${rings}</g></svg>` +
+        `<ul class="kind-legend">` +
+        KINDS.map(
+          ([k, n, color]) =>
+            `<li><i style="background:${color}"></i><span class="kl-name">${n}</span>` +
+            `<span class="kl-amt">${won(kind[k])}원</span><span class="kl-pct">${pct(kind[k], exp) || '0%'}</span></li>`,
+        ).join('') +
+        `</ul>`;
+    }
+
+    // --- 고정지출 변동 내역: 같은 고정지출이 지난달과 이번 달 모두 있는데 금액이 달라진 것만
+    const byFixed = (list) => {
+      const m = new Map();
+      list.forEach((e) => {
+        if (e.type === 'expense' && e.fixedId) m.set(e.fixedId, (m.get(e.fixedId) || 0) + e.amount);
+      });
+      return m;
     };
-    $('#fixedList').innerHTML = fixedList.length
-      ? fixedList.map(smallRow).join('')
-      : `<p class="stats-empty">이 달에는 고정지출이 없어요.</p>`;
+    const nowF = byFixed(cur);
+    const prevF = byFixed(prev);
+    const nameOf = (id) => {
+      const t = db.fixeds.find((x) => x.id === id);
+      const e = cur.find((x) => x.fixedId === id);
+      return (t && t.memo) || (e && e.memo) || '고정지출';
+    };
+    const diffs = [...nowF]
+      .filter(([id, v]) => prevF.has(id) && prevF.get(id) !== v)
+      .map(([id, v]) => ({ name: nameOf(id), before: prevF.get(id), after: v }))
+      .sort((x, y) => Math.abs(y.after - y.before) - Math.abs(x.after - x.before));
+    $('#fixedDiff').innerHTML = diffs.length
+      ? diffs
+          .map(
+            (d) =>
+              `<div class="fd-row"><span class="fd-name">${esc(d.name)}</span>` +
+              `<span class="fd-from">${won(d.before)}원</span><span class="fd-arrow">→</span><span class="fd-to">${won(d.after)}원</span>` +
+              `<span class="fd-diff ${d.after > d.before ? 'up' : 'down'}">${signed(d.after - d.before)}</span></div>`,
+          )
+          .join('')
+      : `<p class="stats-empty">지난달과 금액이 달라진 고정지출이 없어요.</p>`;
 
     // --- TOP 5 거래처 / 내역: 금액 순, 금액(건수)
     const top5 = (field, target) => {
@@ -1447,24 +1463,10 @@
         : undefined,
     );
   }
-  // 수단(수입이면 계좌): payKey가 ''이면 지정되지 않은 내역
-  function openPayModal(payKey) {
-    const list = statsType === 'expense' ? db.methods : db.accounts;
-    const idOf = (e) => {
-      const p = list.find((x) => x.id === (statsType === 'expense' ? e.methodId : e.accountId));
-      return p ? p.id : '';
-    };
-    const p = list.find((x) => x.id === payKey);
-    showEntriesModal(`${statsType === 'expense' ? '수단' : '계좌'} · ${p ? p.name : '미지정'}`, (e) => idOf(e) === payKey);
-  }
   // TOP 5의 거래처·내역: 이름이 글자 그대로 같은 내역
   function openTopModal(field, name) {
     showEntriesModal(`${field === 'payee' ? '거래처' : '내역'} · ${name}`, (e) => e[field] === name);
   }
-  $('#payBars').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-pay]');
-    if (b) openPayModal(b.dataset.pay);
-  });
   [['#topPayee', 'payee'], ['#topMemo', 'memo']].forEach(([sel, field]) => {
     $(sel).addEventListener('click', (e) => {
       const b = e.target.closest('[data-i]');

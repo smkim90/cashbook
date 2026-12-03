@@ -52,6 +52,7 @@
   --skip: #c3c9d1;              /* 합계 제외 */
   --skip-weak: rgba(154, 164, 176, 0.2);
   --skip-solid: #8492a3;
+  --vary-solid: #a78bfa;           /* 월별 통계의 변동지출 */
 
   /* 차트 (어두운 바탕 기준으로 검증한 값) */
   --viz-bar: #3987e5;      /* 순위 막대 */
@@ -1665,3 +1666,22 @@ kbd {
 .ask-from { color: var(--muted); text-decoration: line-through; }
 .ask-arrow { color: var(--muted); }
 .ask-to { font-weight: 700; color: var(--text); }
+
+/* 월별 통계: 지출 구성 도넛 · 고정지출 변동 내역 */
+.kind-pie { display: flex; align-items: center; gap: 22px; }
+.kind-donut { flex: none; width: 140px; height: 140px; }
+.kind-legend { flex: 1; min-width: 0; margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.kind-legend li { display: flex; align-items: center; gap: 8px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.kind-legend i { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+.kl-name { flex: 1; color: var(--text-2); }
+.kl-amt { font-weight: 700; }
+.kl-pct { width: 38px; text-align: right; font-size: 12px; color: var(--muted); }
+.fd-row { display: flex; align-items: center; gap: 8px; padding: 9px 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.fd-row + .fd-row { border-top: 1px solid var(--line-2); }
+.fd-name { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fd-from { color: var(--muted); }
+.fd-arrow { color: var(--muted); }
+.fd-to { font-weight: 700; }
+.fd-diff { width: 84px; text-align: right; font-size: 13px; font-weight: 700; }
+.fd-diff.up { color: var(--danger); }
+.fd-diff.down { color: var(--brand); }
