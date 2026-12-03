@@ -19,12 +19,15 @@
   const CHEV_R = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
 
   const $ = (sel, root = document) => root.querySelector(sel);
-  // 합계 제외 켜고 끄기 버튼. 내역이 보이는 곳마다 줄 끝에 붙인다 (누르면 맨 아래 toggleSkip이 받는다).
-  const SKIP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M6 18L18 6"/></svg>';
+  // 변동지출 켜고 끄기 버튼 (데이터에서는 skip). 내역이 보이는 곳마다 줄 끝에 붙인다 (누르면 맨 아래 toggleSkip이 받는다).
+  // 변동지출은 합계에서 빠지고, 월별 통계 카드에서는 따로 센다. 수입에 켜면 '변동수입'으로 부른다.
+  const SKIP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12c1.5-4 3-4 4.5 0s3 4 4.5 0 3-4 4.5 0 3 4 4.5 0"/></svg>';
+  const skipName = (e) => (e.type === 'income' ? '변동수입' : '변동지출');
+  const skipTo = (e) => (e.type === 'income' ? '변동수입으로' : '변동지출로');
   const skipBtn = (e) =>
-    `<button type="button" class="skip-btn" data-skip="${e.id}" aria-pressed="${!!e.skip}" aria-label="합계 제외" ` +
-    `title="${e.skip ? '합계에서 제외한 내역 · 누르면 다시 넣기' : '합계에서 제외'}">${SKIP_ICON}</button>`;
-  const SKIP_TAG = '<span class="tag skip">합계 제외</span>';
+    `<button type="button" class="skip-btn" data-skip="${e.id}" aria-pressed="${!!e.skip}" aria-label="${skipName(e)}" ` +
+    `title="${e.skip ? `${skipName(e)} · 누르면 해제` : `${skipTo(e)} 표시`}">${SKIP_ICON}</button>`;
+  const skipTag = (e) => `<span class="tag skip">${skipName(e)}</span>`;
   const pad = (n) => String(n).padStart(2, '0');
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const won = (n) => n.toLocaleString('ko-KR');
@@ -973,7 +976,7 @@
     const matches = (e) => {
       const cat = catById.get(e.catId);
       const sub = cat && cat.subs.find((x) => x.id === e.subId);
-      const text = [e.memo, e.payee, cat && cat.name, sub && sub.name, payOf(e), e.fixed ? '고정지출' : '', e.skip ? '합계 제외' : '']
+      const text = [e.memo, e.payee, cat && cat.name, sub && sub.name, payOf(e), e.fixed ? '고정지출' : '', e.skip ? skipName(e) : '']
         .filter(Boolean)
         .join('\n');
       const jamo = toJamo(text);
@@ -1062,7 +1065,7 @@
           (cat ? `<span class="tag cat">${esc(cat.name)}${sub ? ` · ${esc(sub.name)}` : ''}</span>` : '') +
           (pay ? `<span class="tag pay">${esc(pay)}</span>` : '') +
           (e.fixed ? `<span class="tag fixed">고정지출</span>` : '') +
-          (e.skip ? SKIP_TAG : '');
+          (e.skip ? skipTag(e) : '');
         const title = e.memo
           ? `<span class="row-title">${esc(e.memo)}</span>`
           : `<span class="row-title none">내역 없음</span>`;
@@ -1177,17 +1180,29 @@
     const cur = monthEntries(viewY, viewM);
     const pd = new Date(viewY, viewM - 1, 1);
     const prev = monthEntries(pd.getFullYear(), pd.getMonth());
-    const inc = sumOf(cur, 'income', withSkip);
-    const exp = sumOf(cur, 'expense', withSkip);
-    const fixed = cur.reduce((acc, e) => (e.type === 'expense' && e.fixed && counts(e) ? acc + e.amount : acc), 0);
+    // 카드는 '변동지출 포함' 스위치와 상관없이 모든 내역으로 센다.
+    // 지출은 셋으로 나눈다: 변동지출(줄 끝 버튼) → 고정지출(고정지출에서 넣은 것) → 나머지는 생활지출
+    const inc = sumOf(cur, 'income', true);
+    const exp = sumOf(cur, 'expense', true);
+    const kind = { fixed: 0, life: 0, vary: 0 };
+    cur.forEach((e) => {
+      if (e.type === 'expense') kind[e.skip ? 'vary' : e.fixed || e.fixedId ? 'fixed' : 'life'] += e.amount;
+    });
     const vsPrev = (now, before) => `지난달보다 ${signed(now - before)}`;
+    const share = (n) => (exp ? `지출의 ${pct(n, exp)}` : '지출 없음');
     const tile = (k, v, sub, cls = '') =>
       `<div class="sum-card kpi"><div class="k">${k}</div><div class="v ${cls}">${v}</div><div class="sub">${sub}</div></div>`;
     $('#kpis').innerHTML =
-      tile('수입', `${inc ? '+' : ''}${won(inc)}원`, vsPrev(inc, sumOf(prev, 'income', withSkip)), 'income') +
-      tile('지출', `${exp ? '-' : ''}${won(exp)}원`, vsPrev(exp, sumOf(prev, 'expense', withSkip))) +
-      tile('합계', signed(inc - exp).replace('+', ''), `수입 − 지출`) +
-      tile('고정지출', `${won(fixed)}원`, exp ? `지출의 ${pct(fixed, exp)}` : '지출 없음');
+      `<div class="kpi-row r3">` +
+      tile('수입', `${inc ? '+' : ''}${won(inc)}원`, vsPrev(inc, sumOf(prev, 'income', true)), 'income') +
+      tile('수입 − 지출합계', signed(inc - exp).replace('+', ''), '모든 지출을 뺀 금액') +
+      tile('수입 − (고정 + 생활)', signed(inc - kind.fixed - kind.life).replace('+', ''), '변동지출을 빼기 전 남는 금액') +
+      `</div><div class="kpi-row r4">` +
+      tile('지출합계', `${exp ? '-' : ''}${won(exp)}원`, vsPrev(exp, sumOf(prev, 'expense', true))) +
+      tile('고정지출', `${won(kind.fixed)}원`, share(kind.fixed)) +
+      tile('생활지출', `${won(kind.life)}원`, share(kind.life)) +
+      tile('변동지출', `${won(kind.vary)}원`, share(kind.vary)) +
+      `</div>`;
 
     // --- 카테고리별 / 수단별 (고른 종류만)
     // 합계 제외 내역도 묶음에는 들어가되(눌러서 내역을 볼 수 있게) 금액은 0으로 친다
@@ -1273,12 +1288,13 @@
         .join('');
     }
 
-    // --- 고정지출: 이 달에 고정지출로 표시한 내역만, 금액 큰 순 (합계 제외 내역도 제자리에 나오고, 합계에서만 빠진다)
+    // --- 고정지출: 이 달에 고정지출로 표시한 내역만, 금액 큰 순 (변동지출로 표시한 것도 제자리에 나오고, 스위치를 꺼 두면 합계에서만 빠진다)
     const fixedList = cur
       .filter((e) => e.type === 'expense' && e.fixed)
       .sort((a, b) => b.amount - a.amount || (a.at < b.at ? -1 : 1));
     $('#fixedCard').hidden = statsType !== 'expense';
-    $('#fixedTotal').textContent = fixedList.length ? `${won(fixed)}원 (${fixedList.filter(counts).length}건)` : '';
+    const fixedCounted = fixedList.filter(counts);
+    $('#fixedTotal').textContent = fixedList.length ? `${won(fixedCounted.reduce((a, e) => a + e.amount, 0))}원 (${fixedCounted.length}건)` : '';
     const smallRow = (e) => {
       const cat = catById.get(e.catId);
       const sub = cat && cat.subs.find((x) => x.id === e.subId);
@@ -1287,7 +1303,7 @@
         (e.payee ? `<span class="tag payee">${esc(e.payee)}</span>` : '') +
         (cat ? `<span class="tag cat">${esc(cat.name)}${sub ? ` · ${esc(sub.name)}` : ''}</span>` : '') +
         (pay ? `<span class="tag pay">${esc(pay)}</span>` : '') +
-        (e.skip ? SKIP_TAG : '');
+        (e.skip ? skipTag(e) : '');
       return (
         `<div class="f-row ${e.skip ? 'skipped' : ''}"><span class="f-date">${fromISO(e.at).getDate()}일</span>` +
         `<span class="row-main"><span class="row-title ${e.memo ? '' : 'none'}">${e.memo ? esc(e.memo) : '내역 없음'}</span>` +
@@ -1354,7 +1370,7 @@
     const amountOf = (items) => items.reduce((acc, e) => (counts(e) ? acc + e.amount : acc), 0);
     $('#modalSub').textContent =
       `${viewY}년 ${viewM + 1}월 ${typeName} · ${counted.length}건 · ${won(amountOf(list))}원` +
-      (counted.length < list.length ? ` · 합계 제외 ${list.length - counted.length}건` : '');
+      (counted.length < list.length ? ` · 변동 ${list.length - counted.length}건 제외` : '');
 
     const sign = statsType === 'income' ? '+' : '-';
     const rowHtml = (e) => {
@@ -1367,7 +1383,7 @@
           (cat && !groupOf ? `<span class="tag cat">${esc(cat.name)}${sub ? ` · ${esc(sub.name)}` : ''}</span>` : '') + // 묶어 볼 때는 머리줄이 분류를 말해 준다
           (pay ? `<span class="tag pay">${esc(pay)}</span>` : '') +
           (e.fixed ? `<span class="tag fixed">고정지출</span>` : '') +
-          (e.skip ? SKIP_TAG : '');
+          (e.skip ? skipTag(e) : '');
         return (
           `<div class="m-row ${e.skip ? 'skipped' : ''}">` +
           `<span class="m-date">${d.getDate()}일 (${WD[d.getDay()]})<small>${e.at.slice(11)}</small></span>` +
@@ -1537,7 +1553,7 @@
       const x0 = L + i * bw;
       const c = x0 + bw / 2;
       // 달 전체가 hover/포커스 대상. 막대는 그 위에 그리되 포인터는 통과시킨다.
-      svg += `<rect class="hit" x="${x0}" y="${T}" width="${bw}" height="${ph}" rx="6" tabindex="0" role="button" data-i="${i}" aria-label="${x.y}년 ${x.m + 1}월: 수입 ${won(x.inc)}원, 지출 ${won(x.exp)}원${x.incSkip || x.expSkip ? `, 합계 제외 수입 ${won(x.incSkip)}원, 합계 제외 지출 ${won(x.expSkip)}원` : ''}. 누르면 이 달의 월별 통계로 이동"/>`;
+      svg += `<rect class="hit" x="${x0}" y="${T}" width="${bw}" height="${ph}" rx="6" tabindex="0" role="button" data-i="${i}" aria-label="${x.y}년 ${x.m + 1}월: 수입 ${won(x.inc)}원, 지출 ${won(x.exp)}원${x.incSkip || x.expSkip ? `, 변동수입 ${won(x.incSkip)}원, 변동지출 ${won(x.expSkip)}원` : ''}. 누르면 이 달의 월별 통계로 이동"/>`;
       svg += col(c - cw - 1, x.inc, 'income') + col(c + 1, x.exp, 'expense');
       svg += skipCol(c - cw - 1, x.inc, x.incSkip, 'income') + skipCol(c + 1, x.exp, x.expSkip, 'expense');
       svg += `<text class="xlab ${i === 5 ? 'cur' : ''}" x="${c}" y="${H - 9}" text-anchor="middle">${label(x)}</text>`;
@@ -1687,7 +1703,7 @@
               (cat ? `<span class="tag cat">${esc(cat.name)}${sub ? ` · ${esc(sub.name)}` : ''}</span>` : '') +
               (pay ? `<span class="tag pay">${esc(pay)}</span>` : '') +
               (e.fixed ? `<span class="tag fixed">고정지출</span>` : '') +
-              (e.skip ? SKIP_TAG : '');
+              (e.skip ? skipTag(e) : '');
             const sign = e.type === 'income' ? '+' : '-';
             return (
               `<div class="row-wrap ${e.skip ? 'skipped' : ''}">` +
@@ -1753,7 +1769,7 @@
       `<td><select data-k="subId" aria-label="카테고리 소" required></select></td>` +
       `<td><select data-k="payId" aria-label="수단 또는 계좌" required></select></td>` +
       `<td class="b-chk"><input type="checkbox" data-k="fixed" aria-label="고정지출"></td>` +
-      `<td class="b-chk"><input type="checkbox" data-k="skip" aria-label="합계 제외"></td>` +
+      `<td class="b-chk"><input type="checkbox" data-k="skip" aria-label="변동지출"></td>` +
       `<td class="b-del"><button type="button" data-del aria-label="${i + 1}번 줄 삭제" tabindex="-1">×</button></td>` +
       `</tr>`
     );
@@ -3081,7 +3097,7 @@
   }
   window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
 
-  // ---------- 합계 제외 켜고 끄기 ----------
+  // ---------- 변동지출 켜고 끄기 (데이터에서는 skip) ----------
   // 내역이 보이는 모든 곳(내역 관리 · 달력 · 월별 통계와 그 내역 창)의 줄 끝 버튼이 여기로 온다.
   // 켜도 내역은 어디서도 사라지지 않고, 줄 바탕이 아주 옅게 달라지며 합계에서만 빠진다.
   function toggleSkip(id) {
@@ -3089,8 +3105,8 @@
     if (!e) return;
     if (e.skip) delete e.skip;
     else e.skip = true;
-    save(e.skip ? '합계 제외' : '합계 제외 해제');
-    toast(e.skip ? '합계에서 제외했어요' : '합계에 다시 넣었어요');
+    save(e.skip ? `${skipTo(e)} 표시` : `${skipName(e)} 해제`);
+    toast(e.skip ? `${skipTo(e)} 표시했어요` : `${skipName(e)}에서 뺐어요`);
     const modal = $('#entryModal');
     const body = $('#modalBody');
     const top = body.scrollTop;
@@ -3108,7 +3124,7 @@
     const b = e.target.closest('[data-skip]');
     if (b) toggleSkip(b.dataset.skip);
   });
-  // 달력 · 월별 통계 위의 '합계 제외 내역 포함' 스위치. 두 화면이 같은 값을 쓴다.
+  // 달력 위 · 월별 통계 카드 아래의 '변동지출 포함' 스위치. 두 화면이 같은 값을 쓴다.
   const withSkipEls = [...document.querySelectorAll('.with-skip')];
   withSkipEls.forEach((c) =>
     c.addEventListener('change', () => {

@@ -163,11 +163,6 @@
         <button type="button" class="btn small" id="statsToday">이번 달</button>
       </div>
       <div class="head-right">
-        <label class="with-skip-row" title="켜면 합계 제외한 내역의 금액까지 더해서 보여줍니다">
-          <span>합계 제외 내역 포함</span>
-          <input type="checkbox" class="with-skip">
-          <span class="switch" aria-hidden="true"></span>
-        </label>
         <div class="tabs" id="statsType" role="group" aria-label="분석할 종류">
           <button type="button" data-type="expense">지출</button>
           <button type="button" data-type="income">수입</button>
@@ -176,6 +171,15 @@
     </header>
 
     <div class="kpis" id="kpis"></div>
+
+    <!-- 이 스위치는 아래 카테고리별 · 수단별 등에만 적용된다 (위 카드는 늘 모든 내역) -->
+    <div class="stats-filter">
+      <label class="with-skip-row" title="켜면 아래 통계에 변동지출(변동수입) 금액까지 더해서 보여줍니다">
+        <span>변동지출 포함</span>
+        <input type="checkbox" class="with-skip">
+        <span class="switch" aria-hidden="true"></span>
+      </label>
+    </div>
 
     <div class="stats-grid">
       <section class="scard">
@@ -219,7 +223,7 @@
         <span class="legend" aria-hidden="true">
           <span><i class="sw income"></i>수입</span>
           <span><i class="sw expense"></i>지출</span>
-          <span><i class="sw skip"></i>합계 제외</span>
+          <span><i class="sw skip"></i>변동</span>
         </span>
       </h2>
       <div class="trend">
@@ -239,8 +243,8 @@
         <button type="button" class="btn small" id="calToday">이번 달</button>
       </div>
       <div class="head-right">
-        <label class="with-skip-row" title="켜면 합계 제외한 내역의 금액까지 더해서 보여줍니다">
-          <span>합계 제외 내역 포함</span>
+        <label class="with-skip-row" title="켜면 변동지출(변동수입) 금액까지 더해서 보여줍니다">
+          <span>변동지출 포함</span>
           <input type="checkbox" class="with-skip">
           <span class="switch" aria-hidden="true"></span>
         </label>
@@ -350,7 +354,7 @@
             <th style="width:136px" scope="col">카테고리 소</th>
             <th style="width:150px" scope="col">수단 · 계좌</th>
             <th class="b-chk" scope="col">고정</th>
-            <th class="b-chk" scope="col" title="합계 제외: 수입·지출 합계와 통계에 넣지 않음">제외</th>
+            <th class="b-chk" scope="col" title="변동지출: 합계에서 빼고, 월별 통계 카드에서 따로 센다">변동</th>
             <th class="b-del" scope="col"><span class="sr-only">줄 삭제</span></th>
           </tr>
         </thead>
