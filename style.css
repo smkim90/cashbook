@@ -113,6 +113,11 @@ button { cursor: pointer; }
   padding: 0 24px;
 }
 .brand { font-size: 16px; font-weight: 800; letter-spacing: -0.01em; }
+/* 데모 사이트에서만 붙는 표시 (demo.js) */
+.demo-badge {
+  margin-left: 4px; padding: 2px 7px; border-radius: 999px; vertical-align: 2px;
+  font-size: 11px; font-weight: 700; color: var(--fixed); background: var(--fixed-weak);
+}
 .gnb { display: flex; gap: 4px; height: 100%; }
 .gnb a {
   position: relative;

@@ -1506,7 +1506,7 @@
     }
     const label = (x) => `${x.y !== today.getFullYear() ? `${String(x.y).slice(2)}년 ` : ''}${x.m + 1}월`;
 
-    const skipNote = (v) => (v ? `<small>제외 ${won(v)}</small>` : '');
+    const skipNote = (v) => (v ? `<small>변동 ${won(v)}</small>` : '');
     $('#trendTable').innerHTML =
       `<thead><tr><th scope="col">월</th><th scope="col">수입</th><th scope="col">지출</th><th scope="col">합계</th></tr></thead><tbody>` +
       months
@@ -1578,8 +1578,8 @@
         `<div class="tip-row"><i class="key income"></i><span>수입</span><strong>${won(x.inc)}원</strong></div>` +
         `<div class="tip-row"><i class="key expense"></i><span>지출</span><strong>${won(x.exp)}원</strong></div>` +
         `<div class="tip-row sum"><i></i><span>합계</span><strong>${signed(x.inc - x.exp).replace('+', '')}</strong></div>` +
-        (x.incSkip ? `<div class="tip-row"><i class="key skip income"></i><span>제외한 수입</span><strong>${won(x.incSkip)}원</strong></div>` : '') +
-        (x.expSkip ? `<div class="tip-row"><i class="key skip expense"></i><span>제외한 지출</span><strong>${won(x.expSkip)}원</strong></div>` : '');
+        (x.incSkip ? `<div class="tip-row"><i class="key skip income"></i><span>변동수입</span><strong>${won(x.incSkip)}원</strong></div>` : '') +
+        (x.expSkip ? `<div class="tip-row"><i class="key skip expense"></i><span>변동지출</span><strong>${won(x.expSkip)}원</strong></div>` : '');
       tip.hidden = false;
       // 가리키는 달의 막대를 덮지 않게 옆에 띄운다 (오른쪽에 자리가 없으면 왼쪽)
       const x0 = L + Number(hit.dataset.i) * bw;

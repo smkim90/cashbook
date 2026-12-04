@@ -1,0 +1,36 @@
+# main 에 푸시하면 데모 사이트(가짜 데이터, 로그인 없음)를 GitHub Pages 에 올린다.
+# 데모는 화면 파일 + demo.js 만으로 돌아간다. 서버 · Firebase · 실제 데이터와는 아무 연결이 없다.
+# 저장소가 공개일 때만 돈다 (비공개 저장소는 무료 요금제에서 Pages 를 쓸 수 없다).
+name: 데모
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  demo:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 데모 사이트 만들기
+        run: sh tools/build-demo.sh _site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4
