@@ -1516,7 +1516,6 @@
     const m = now.getMonth();
     const dim = new Date(y, m + 1, 0).getDate();
     const day = now.getDate();
-    const daysLeft = dim - day + 1; // 오늘 포함
     const used = kindsOf(monthEntries(y, m));
     const goal = budgetGoal();
     $('#budgetSub').textContent = `${m + 1}월 · ${dim}일 중 ${day}일째`;
@@ -1532,12 +1531,10 @@
       const u = used[k];
       const g = goal[k] || 0;
       const proj = Math.round((u / day) * dim);
-      const c = { used: '', status: '', proj: '', perDay: '' };
-      c.used = `<strong>${won(u)}원</strong><small>하루 평균 ${won(Math.round(u / day))}원</small>`;
+      const c = { used: `<strong>${won(u)}원</strong>`, status: '', proj: '' };
       if (!g) {
         c.status = `<span class="bt-none">목표를 넣으면 비교해요</span>`;
         c.proj = `<strong>${won(proj)}원</strong><small>목표 없음</small>`;
-        c.perDay = `<span class="bt-none">—</span>`;
         return c;
       }
       const rest = g - u;
@@ -1548,18 +1545,17 @@
       c.status =
         bar +
         (rest >= 0
-          ? `<div class="bt-line"><strong class="ok">${won(rest)}원 남음</strong><small>${pctOf(rest, g)}% 남음 · ${pctOf(u, g)}% 사용</small></div>`
-          : `<div class="bt-line"><strong class="bad">${won(-rest)}원 넘음</strong><small>목표의 ${pctOf(u, g)}% 사용</small></div>`);
+          ? `<strong class="ok">${won(rest)}원 남음 <span class="bt-pct">(${pctOf(rest, g)}%)</span></strong>`
+          : `<strong class="bad">${won(-rest)}원 넘음 <span class="bt-pct">(+${pctOf(-rest, g)}%)</span></strong>`);
+      // 이대로 가면: 금액 밑에 한마디 (넉넉 · 아슬아슬 · 넘을 듯 · 이미 넘음)
       const diff = proj - g;
-      c.proj =
-        `<strong class="${diff > 0 ? 'bad' : 'ok'}">${won(proj)}원</strong>` +
-        (diff > 0
-          ? `<small>목표보다 ${won(diff)}원 많아요 (+${pctOf(diff, g)}%)</small>`
-          : `<small>목표보다 ${won(-diff)}원 적어요 (−${pctOf(-diff, g)}%)</small>`);
-      c.perDay =
-        rest > 0
-          ? `<strong>${won(Math.floor(rest / daysLeft))}원</strong><small>남은 ${won(rest)}원 ÷ ${daysLeft}일</small>`
-          : `<strong class="bad">0원</strong><small>이미 목표를 다 썼어요</small>`;
+      const p = pctOf(Math.abs(diff), g);
+      let msg;
+      if (rest < 0) msg = `🚨 벌써 목표를 넘었어요. 이대로라면 달 말엔 목표보다 ${won(diff)}원 더 쓰게 돼요 (+${p}%). 남은 날은 조금만 아껴 봐요!`;
+      else if (diff > 0) msg = `⚠️ 조심해요! 이대로라면 목표보다 ${won(diff)}원 더 쓰게 돼요 (+${p}%). 알고 있으면 충분히 조절할 수 있어요.`;
+      else if (p < 10) msg = `🙂 아슬아슬하게 목표 안이에요. 이대로라면 ${won(-diff)}원 남아요 (−${p}%). 지금 속도만 지켜 봐요!`;
+      else msg = `👍 잘하고 있어요! 이대로라면 목표보다 ${won(-diff)}원 아끼게 돼요 (−${p}%).`;
+      c.proj = `<strong class="${diff > 0 ? 'bad' : 'ok'}">${won(proj)}원</strong><p class="bt-msg">${msg}</p>`;
       return c;
     });
     const row = (label, key, hint = '') =>
@@ -1567,8 +1563,7 @@
     $('#budgetBody').innerHTML =
       row('이번 달 지출', 'used') +
       row('목표 대비', 'status') +
-      row('이대로 가면', 'proj', `하루 평균 × ${dim}일`) +
-      row('남은 날 하루에', 'perDay', `오늘 포함 ${daysLeft}일`);
+      row('이대로 가면', 'proj', `하루 평균 × ${dim}일`);
   }
   $('#budgetCard').addEventListener('input', (e) => {
     const a = e.target.closest('[data-budget]');

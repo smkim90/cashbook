@@ -1095,6 +1095,8 @@ button.bar-row { cursor: pointer; font: inherit; color: inherit; }
 .sw.life { background: var(--brand-solid); }
 .sw.vary { background: var(--vary-solid); }
 .bt-none { font-size: 13px; color: var(--placeholder); }
+.bt-pct { font-size: 14px; font-weight: 600; opacity: 0.8; }
+.bt-msg { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: var(--text-2); }
 .budget-input { display: flex; align-items: baseline; gap: 6px; max-width: 260px; }
 .budget-input input {
   flex: 1; min-width: 0; height: 38px; padding: 0 12px;
