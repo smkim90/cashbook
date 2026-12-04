@@ -6,17 +6,17 @@
 
 하는 일
   1. data/history.jsonl 을 재생한 결과가 data/cashbook.json 과 같은지 먼저 확인한다.
-  2. 인증 앱 번호를 물어 로그인한다 (가계부 화면에서 로그인하는 것과 같다. 키는 필요 없다).
+  2. 비밀번호와 인증 앱 번호를 물어 로그인한다 (가계부 화면에서 로그인하는 것과 같다. 키는 필요 없다).
   3. 올린 쪽이 비어 있을 때만 변경 기록을 통째로 보낸다. 내역·카테고리·수단·계좌가 그 기록에서 만들어진다.
   4. 올라간 결과가 data 폴더의 것과 꼭 같은지 다시 받아서 대조한다.
 data 폴더는 읽기만 하고 바꾸지 않는다.
 """
 import argparse
+import getpass
 import json
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -88,13 +88,9 @@ def main():
     status, body = site.call('/api/auth/status')
     if status != 200 or 'loggedIn' not in body:
         stop(f'가계부 서버가 응답하지 않습니다 ({status}). 주소와 배포 상태를 확인하세요.')
-    now = datetime.now().astimezone()
+    pw = getpass.getpass('비밀번호: ')
     code = input('인증 앱의 6자리 번호: ').strip().replace(' ', '')
-    status, body = site.call('/api/auth/login', {
-        'id': now.strftime('%Y%m%d'),
-        'code': code,
-        'tz': -int(now.utcoffset().total_seconds() // 60),
-    })
+    status, body = site.call('/api/auth/login', {'pw': pw, 'code': code})
     if status != 200:
         stop(f'로그인하지 못했습니다 ({status} {body.get("error", "")}). 번호를 확인하고 다시 실행하세요.')
 

@@ -4,22 +4,24 @@
 하는 일
   1. 화면 파일(index.html, style.css, *.js)을 내려준다.
   2. 가계부 데이터를 파일에 저장한다.
-  3. 로그인을 확인한다. 아이디 = 오늘 날짜 8자리, 비밀번호 = 인증 앱 6자리(TOTP). 한 번 로그인하면 12시간.
+  3. 로그인을 확인한다. 비밀번호 + 인증 앱 6자리(TOTP) 둘 다 맞아야 한다. 한 번 로그인하면 12시간.
 
 실행
   python3 server.py                      # http://127.0.0.1:4173, 데이터는 ./data
   python3 server.py --host 0.0.0.0       # 다른 컴퓨터에서도 접속 (반드시 앞단에 HTTPS를 둘 것)
   python3 server.py --port 8080 --data /어딘가/data
 
-인증 앱에 넣을 키 (화면에는 절대 나오지 않는다. 서버 컴퓨터의 터미널에서만 본다)
-  python3 server.py --show-key           # 지금 쓰는 키 보기
+처음 한 번 (둘 다 서버 컴퓨터의 터미널에서만 한다. 화면에서 정하거나 보는 길은 없다)
+  python3 server.py --set-password       # 비밀번호 정하기 · 바꾸기 (해시만 저장한다. 바꾸면 모든 로그인이 끊긴다)
+  python3 server.py --show-key           # 인증 앱에 넣을 키 보기
   python3 server.py --new-key            # 키를 새로 만들기 (이전 키와 모든 로그인이 끊긴다)
+  python3 server.py --hash-password      # Firebase 용: 비밀번호 해시만 출력 (Secret Manager 에 넣는다)
 
 데이터 폴더 (이 폴더만 복사하면 통째로 백업·이사가 된다)
   cashbook.json   현재 데이터 { rev, data: { cats, methods, accounts, entries } }
   history.jsonl   모든 변경 기록. 한 줄에 한 묶음(tx). 지우지 않고 뒤에 덧붙이기만 한다.
                   rev = 마지막 묶음 번호. 이 파일을 처음부터 재생하면 cashbook.json이 그대로 나온다.
-  auth.json       인증 앱과 나눠 가진 키. 하나뿐이고, 처음 실행할 때 서버가 만든다. 이 파일 밖으로는 나가지 않는다.
+  auth.json       인증 앱과 나눠 가진 키(처음 실행할 때 서버가 만든다)와 비밀번호 해시. 이 파일 밖으로는 나가지 않는다.
   sessions.json   로그인 상태 (12시간)
 """
 import argparse
@@ -36,7 +38,7 @@ import struct
 import threading
 import time
 from collections import deque
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -265,11 +267,32 @@ def matching_counter(secret, code, now=None):
     return None
 
 
-def today_id(tz_offset_min):
-    """접속한 쪽 시간대의 오늘 날짜. tz_offset_min은 자바스크립트 getTimezoneOffset() 값(한국 = -540)."""
-    if type(tz_offset_min) is not int or not -840 <= tz_offset_min <= 720:
-        tz_offset_min = 0
-    return (datetime.now(timezone.utc) - timedelta(minutes=tz_offset_min)).strftime('%Y%m%d')
+# 비밀번호는 그대로 저장하지 않고 PBKDF2-SHA256 해시로만 둔다: pbkdf2_sha256$<반복 횟수>$<소금>$<해시>
+PW_ITER = 600000
+PW_MIN = 8
+PW_MAX = 256
+_b64 = lambda b: base64.urlsafe_b64encode(b).decode().rstrip('=')
+_unb64 = lambda s: base64.urlsafe_b64decode(s + '=' * (-len(s) % 4))
+
+
+def hash_password(pw, iterations=PW_ITER):
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac('sha256', pw.encode('utf-8'), salt, iterations)
+    return f'pbkdf2_sha256${iterations}${_b64(salt)}${_b64(dk)}'
+
+
+def valid_pw_hash(stored):
+    m = isinstance(stored, str) and re.fullmatch(r'pbkdf2_sha256\$(\d{5,7})\$([A-Za-z0-9_-]{16,})\$([A-Za-z0-9_-]{40,})', stored)
+    return bool(m) and int(m.group(1)) >= 100000
+
+
+def check_password(stored, pw):
+    """맞으면 True. 저장된 해시가 없거나 잘못되었으면 늘 False."""
+    if not valid_pw_hash(stored) or not isinstance(pw, str) or not 0 < len(pw) <= PW_MAX:
+        return False
+    _, it, salt, dk = stored.split('$')
+    got = hashlib.pbkdf2_hmac('sha256', pw.encode('utf-8'), _unb64(salt), int(it))
+    return hmac.compare_digest(got, _unb64(dk))
 
 
 def valid_secret(secret):
@@ -283,7 +306,7 @@ def valid_secret(secret):
 
 
 class Auth:
-    """키는 하나뿐이고 data/auth.json 에만 있다. 화면(브라우저)으로 내보내는 길도, 화면에서 받는 길도 없다."""
+    """키와 비밀번호 해시는 하나뿐이고 data/auth.json 에만 있다. 화면(브라우저)으로 내보내는 길도, 화면에서 받는 길도 없다."""
 
     def __init__(self, folder):
         self.lock = threading.Lock()
@@ -307,15 +330,15 @@ class Auth:
             return None
 
     def _sync(self):
-        """키 파일이 밖에서 바뀌었으면(--new-key) 다시 읽는다. 키가 달라졌으면 모든 로그인을 끊는다."""
+        """키 파일이 밖에서 바뀌었으면(--new-key, --set-password) 다시 읽는다. 키나 비밀번호가 달라졌으면 모든 로그인을 끊는다."""
         stamp = self._file_stamp()
         if stamp == self.stamp:
             return
-        old = self.auth.get('secret')
+        old = (self.auth.get('secret'), self.auth.get('pw'))
         auth = read_json(self.auth_file, None)
         self.auth = auth if isinstance(auth, dict) and valid_secret(auth.get('secret')) else {}
         self.stamp = stamp
-        if old and self.auth.get('secret') != old:
+        if old[0] and (self.auth.get('secret'), self.auth.get('pw')) != old:
             self.sessions = {}
             write_atomic(self.sess_file, '{}')
 
@@ -326,13 +349,32 @@ class Auth:
     def renew(self):
         """키를 새로 만든다. 이전 키로 한 로그인은 모두 끊긴다."""
         with self.lock:
+            pw = self.auth.get('pw')  # 키를 새로 만들어도 비밀번호는 그대로
             self.auth = {'secret': base64.b32encode(secrets.token_bytes(20)).decode(), 'at': now_iso()}
+            if pw:
+                self.auth['pw'] = pw
             self._save_auth()
             self.sessions = {}
             write_atomic(self.sess_file, '{}')
 
     def key(self):
         return self.auth['secret']
+
+    def has_password(self):
+        with self.lock:
+            self._sync()
+            return valid_pw_hash(self.auth.get('pw'))
+
+    def set_password(self, pw):
+        """비밀번호를 정하거나 바꾼다 (해시만 저장). 지금까지의 로그인은 모두 끊긴다."""
+        hashed = hash_password(pw)
+        with self.lock:
+            self._sync()
+            self.auth['pw'] = hashed
+            self.auth.pop('last', None)
+            self._save_auth()
+            self.sessions = {}
+            write_atomic(self.sess_file, '{}')
 
     def session_until(self, token):
         if not token:
@@ -369,13 +411,17 @@ class Auth:
         write_atomic(self.sess_file, dumps(self.sessions))
         return token, until
 
-    def login(self, ip, user_id, code, tz):
-        """성공하면 (토큰, 만료 시각). 실패하면 'used'(맞지만 이미 쓴 번호) 또는 None."""
+    def login(self, ip, pw, code):
+        """성공하면 (토큰, 만료 시각). 실패하면 'used'(맞지만 이미 쓴 번호), 'no_password'(아직 안 정함) 또는 None."""
         with self.lock:
             self._sync()
             secret = self.auth.get('secret')
+            stored = self.auth.get('pw')
+            if not valid_pw_hash(stored):
+                return 'no_password'
+            pw_ok = check_password(stored, pw)  # 번호가 틀려도 늘 계산한다 (어느 쪽이 틀렸는지 시간으로 드러나지 않게)
             counter = matching_counter(secret, code) if secret else None
-            if counter is None or user_id != today_id(tz):
+            if counter is None or not pw_ok:
                 self._fail(ip)
                 return None
             if counter <= self.auth.get('last', 0):  # 한 번 쓴 번호는 다시 못 쓴다
@@ -507,7 +553,9 @@ class Handler(BaseHTTPRequestHandler):
         wait = self.auth.locked_for(ip)
         if wait:
             return self.json(429, {'error': 'locked', 'retry': wait})
-        done = self.auth.login(ip, body.get('id'), body.get('code'), body.get('tz'))
+        done = self.auth.login(ip, body.get('pw'), body.get('code'))
+        if done == 'no_password':
+            return self.json(503, {'error': 'no_password'})
         if not isinstance(done, tuple):
             return self.json(401, {'error': done or 'wrong', 'retry': self.auth.locked_for(ip)})
         token, until = done
@@ -543,6 +591,38 @@ def show_key(folder, renew):
     print(f'(저장된 곳: {auth.auth_file})')
 
 
+def ask_password():
+    """터미널에서 비밀번호를 두 번 받는다 (화면에 보이지 않게)."""
+    import getpass
+    while True:
+        pw = getpass.getpass('새 비밀번호: ')
+        if not PW_MIN <= len(pw) <= PW_MAX:
+            print(f'{PW_MIN}자 이상 {PW_MAX}자 이하로 정해 주세요.')
+            continue
+        if getpass.getpass('한 번 더: ') != pw:
+            print('두 번 넣은 것이 다릅니다. 다시 정해 주세요.')
+            continue
+        return pw
+
+
+def set_password(folder):
+    auth = Auth(folder)
+    had = auth.has_password()
+    auth.set_password(ask_password())
+    print('비밀번호를 바꿨습니다. 지금까지의 로그인은 모두 끊겼습니다.' if had else '비밀번호를 정했습니다.')
+    if auth.created:
+        print('인증 키도 새로 만들었습니다. 인증 앱에 넣을 키는 python3 server.py --show-key 로 확인하세요.')
+
+
+def print_password_hash():
+    """Firebase 용. 해시만 표준 출력으로 내보낸다 (안내는 표준 오류로). 비밀번호 자체는 어디에도 남지 않는다."""
+    import sys
+    print('Firebase(Secret Manager)에 넣을 비밀번호 해시를 만듭니다.', file=sys.stderr)
+    hashed = hash_password(ask_password())
+    print(hashed)
+    print('위 한 줄을 firebase functions:secrets:set CASHBOOK_PASSWORD_HASH 에 붙여 넣으세요.', file=sys.stderr)
+
+
 def main():
     ap = argparse.ArgumentParser(description='가계부 서버')
     ap.add_argument('--host', default=os.environ.get('CASHBOOK_HOST', '127.0.0.1'))
@@ -550,11 +630,17 @@ def main():
     ap.add_argument('--data', default=os.environ.get('CASHBOOK_DATA', str(ROOT / 'data')))
     ap.add_argument('--show-key', action='store_true', help='인증 앱에 넣을 키를 보여 주고 끝낸다')
     ap.add_argument('--new-key', action='store_true', help='인증 앱에 넣을 키를 새로 만들어 보여 주고 끝낸다')
+    ap.add_argument('--set-password', action='store_true', help='로그인 비밀번호를 정하거나 바꾸고 끝낸다')
+    ap.add_argument('--hash-password', action='store_true', help='Firebase 용 비밀번호 해시를 출력하고 끝낸다 (데이터 폴더는 건드리지 않는다)')
     args = ap.parse_args()
 
+    if args.hash_password:
+        return print_password_hash()
     os.umask(0o077)  # 데이터 파일은 실행한 사용자만 읽고 쓴다
     folder = Path(args.data).expanduser().resolve()
     folder.mkdir(parents=True, exist_ok=True)
+    if args.set_password:
+        return set_password(folder)
     if args.show_key or args.new_key:
         return show_key(folder, args.new_key)
     Handler.store = Store(folder)
@@ -566,6 +652,8 @@ def main():
     print(f'데이터: {folder} (기록 {Handler.store.rev}번까지, 내역 {len(Handler.store.data["entries"])}건)')
     if Handler.auth.created:
         print('인증 키를 새로 만들었습니다. 인증 앱에 넣을 키는 이 컴퓨터의 터미널에서 --show-key 로 확인하세요.')
+    if not Handler.auth.has_password():
+        print('비밀번호가 아직 없습니다. 정하기 전에는 로그인할 수 없습니다: python3 server.py --set-password')
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -40,36 +40,56 @@
 ```
 
 - **변경 묶음(tx)과 낙관적 동시성**: 화면은 직전 상태와의 차이만 보냅니다. 서버는 보낸 쪽이 알던 번호(rev)가 지금과 같을 때만 받고, 다르면 최신 상태를 돌려줘 화면이 다시 맞춥니다. 여러 탭 · 기기에서 써도 기록이 꼬이지 않습니다.
-- **로그인**: 아이디는 오늘 날짜, 비밀번호는 인증 앱(Google Authenticator 등)의 6자리 번호(TOTP, RFC 6238)입니다. 인증 앱과 나눠 가진 키는 서버에만 있고(로컬은 `data/auth.json`, Firebase 는 Secret Manager) 화면으로는 어떤 경우에도 내려가지 않습니다. 한 번 쓴 번호는 다시 못 쓰고, 연속으로 틀리면 점점 길게 잠급니다. 세션은 HttpOnly · SameSite=Strict 쿠키로 12시간입니다.
+- **로그인**: 비밀번호와 인증 앱(Google Authenticator 등)의 6자리 번호(TOTP, RFC 6238) 둘 다 맞아야 합니다.
+  - 비밀번호는 PBKDF2-SHA256 해시로만, 인증 앱과 나눠 가진 키와 함께 서버에만 둡니다 (로컬은 `data/auth.json`, Firebase 는 Secret Manager). 코드가 공개되어 있어도 알아낼 수 있는 것이 없습니다.
+  - 둘 다 서버 컴퓨터의 터미널에서만 정합니다. 화면에서 정하는 길은 일부러 두지 않았습니다 (새로 띄운 서버를 먼저 연 아무나 정해 버릴 수 있으므로).
+  - 한 번 쓴 번호는 다시 못 쓰고, 연속으로 틀리면 점점 길게 잠급니다. 세션은 HttpOnly · SameSite=Strict 쿠키로 12시간입니다.
 - **데이터 접근**: Firestore 보안 규칙은 모든 직접 접근을 막고, 서버 코드만 읽고 씁니다.
 - **배포**: `main` 에 푸시하면 GitHub Actions 가 Firebase 에 올립니다. 구글 로그인은 키 파일 없이 Workload Identity Federation 으로 하고, GitHub 에 저장한 비밀 값은 없습니다. 같은 푸시로 데모 사이트도 GitHub Pages 에 올라갑니다.
 - **데모**: `demo.js` 가 브라우저 안에서 `/api` 요청을 대신 받는 가짜 서버입니다. 화면 코드는 실제와 같은 것을 그대로 씁니다.
 
-## 직접 실행
+## 처음 시작하기 (내 컴퓨터에서)
 
-파이썬 3만 있으면 됩니다. 따로 설치할 것은 없습니다.
+파이썬 3만 있으면 됩니다 (기본 기능만 써서 따로 설치할 것은 없습니다).
+
+**1. 비밀번호 정하기**
 
 ```bash
-python3 server.py
+python3 server.py --set-password
 ```
 
-`http://127.0.0.1:4173` 에서 열리고, 데이터는 `./data` 폴더에 쌓입니다. 처음 실행하면 인증 키를 새로 만듭니다. 인증 앱에 넣을 키는 터미널에서만 확인합니다.
+두 번 입력합니다 (화면에 보이지 않습니다). 저장되는 것은 해시뿐이고, 같은 명령으로 언제든 바꿀 수 있습니다.
+
+**2. 인증 앱에 키 넣기**
 
 ```bash
 python3 server.py --show-key
 ```
 
-데모만 보려면:
+터미널에 나온 키를 인증 앱(Google Authenticator 등)에서 "설정 키 입력"으로 넣습니다. 시간 기준 · 6자리 · 30초, 모두 기본값 그대로입니다. 다 넣었으면 터미널 화면을 지웁니다.
+
+**3. 서버 켜고 로그인**
 
 ```bash
-sh tools/build-demo.sh && python3 -m http.server 4181 --directory _site
+python3 server.py
 ```
 
-### Firebase 에 올리기 (선택)
+`http://127.0.0.1:4173` 을 열고 비밀번호와 인증 앱의 6자리 번호로 로그인합니다.
 
-1. Firebase 프로젝트를 만들고 `.firebaserc.example` 을 `.firebaserc` 로 복사해 프로젝트 ID 를 적습니다.
-2. 인증 키를 Secret Manager 에 넣습니다: `firebase functions:secrets:set CASHBOOK_TOTP_KEY`
-3. `firebase deploy` (또는 GitHub Actions: 저장소 Variables 에 `FIREBASE_PROJECT` · `GCP_WIF_PROVIDER` · `GCP_SERVICE_ACCOUNT`)
+**4. 쓰기 시작**
+
+처음에는 카테고리 · 수단 · 계좌가 비어 있습니다. 내역 관리 화면 입력 패널의 각 칸 옆 '편집'에서 만들고, 그다음 내역을 넣습니다. 다른 곳에 있던 내역은 '일괄 추가'로 한꺼번에 넣을 수 있습니다.
+
+**알아 두면 좋은 것**
+
+- 데이터는 `./data` 폴더에 있습니다. 이 폴더만 복사하면 통째로 백업 · 이사가 됩니다 (`--data 경로` 로 위치를 바꿀 수 있습니다).
+- 다른 기기에서 열려면 `python3 server.py --host 0.0.0.0` 으로 켭니다. 이때는 반드시 앞단에 HTTPS 를 두세요 (리버스 프록시, Tailscale 등).
+- 인증 앱 키를 새로 만들려면 `python3 server.py --new-key` (이전 키와 모든 로그인이 끊깁니다).
+- 데모만 보려면: `sh tools/build-demo.sh && python3 -m http.server 4181 --directory _site`
+
+## Firebase 에 올려 쓰기 (선택)
+
+내 컴퓨터를 켜 두지 않고 인터넷에서 쓰고 싶을 때입니다. 순서는 [docs/firebase.md](docs/firebase.md) 에 있습니다.
 
 ## 파일
 

@@ -9,9 +9,10 @@ import hashlib
 import hmac
 import json
 import re
+import secrets
 import struct
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 COLS = ('cats', 'methods', 'accounts', 'entries', 'fixeds', 'fgroups')
 TOTP_STEP = 30
@@ -108,11 +109,32 @@ def matching_counter(secret, code, now=None):
     return None
 
 
-def today_id(tz_offset_min):
-    """접속한 쪽 시간대의 오늘 날짜. tz_offset_min은 자바스크립트 getTimezoneOffset() 값(한국 = -540)."""
-    if type(tz_offset_min) is not int or not -840 <= tz_offset_min <= 720:
-        tz_offset_min = 0
-    return (datetime.now(timezone.utc) - timedelta(minutes=tz_offset_min)).strftime('%Y%m%d')
+# 비밀번호는 그대로 저장하지 않고 PBKDF2-SHA256 해시로만 둔다: pbkdf2_sha256$<반복 횟수>$<소금>$<해시>
+PW_ITER = 600000
+PW_MIN = 8
+PW_MAX = 256
+_b64 = lambda b: base64.urlsafe_b64encode(b).decode().rstrip('=')
+_unb64 = lambda s: base64.urlsafe_b64decode(s + '=' * (-len(s) % 4))
+
+
+def hash_password(pw, iterations=PW_ITER):
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac('sha256', pw.encode('utf-8'), salt, iterations)
+    return f'pbkdf2_sha256${iterations}${_b64(salt)}${_b64(dk)}'
+
+
+def valid_pw_hash(stored):
+    m = isinstance(stored, str) and re.fullmatch(r'pbkdf2_sha256\$(\d{5,7})\$([A-Za-z0-9_-]{16,})\$([A-Za-z0-9_-]{40,})', stored)
+    return bool(m) and int(m.group(1)) >= 100000
+
+
+def check_password(stored, pw):
+    """맞으면 True. 저장된 해시가 없거나 잘못되었으면 늘 False."""
+    if not valid_pw_hash(stored) or not isinstance(pw, str) or not 0 < len(pw) <= PW_MAX:
+        return False
+    _, it, salt, dk = stored.split('$')
+    got = hashlib.pbkdf2_hmac('sha256', pw.encode('utf-8'), _unb64(salt), int(it))
+    return hmac.compare_digest(got, _unb64(dk))
 
 
 def valid_secret(secret):

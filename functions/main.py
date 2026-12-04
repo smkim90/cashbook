@@ -4,10 +4,15 @@
 화면 파일은 Firebase Hosting 이 내려주고, /api/** 요청만 여기로 온다 (firebase.json 의 rewrites).
 main 브랜치에 푸시하면 GitHub Actions 가 올린다 (.github/workflows/deploy.yml).
 
-로그인: 아이디 = 오늘 날짜 8자리, 비밀번호 = 인증 앱 6자리(TOTP). 한 번 로그인하면 12시간.
-인증 앱과 나눠 가진 키는 Secret Manager 의 CASHBOOK_TOTP_KEY 에만 있다 (화면으로도, Firestore 로도 나가지 않는다).
-  넣기/바꾸기:  firebase functions:secrets:set CASHBOOK_TOTP_KEY   (바꾼 뒤에는 tools/deploy.sh --only functions 로 다시 올려야 새 키가 쓰인다)
-  보기:        firebase functions:secrets:access CASHBOOK_TOTP_KEY
+로그인: 비밀번호 + 인증 앱 6자리(TOTP) 둘 다 맞아야 한다. 한 번 로그인하면 12시간.
+둘 다 Secret Manager 에만 있다 (화면으로도, Firestore 로도 나가지 않는다). 바꾼 뒤에는 다시 배포해야 새 값이 쓰인다.
+  CASHBOOK_TOTP_KEY        인증 앱과 나눠 가진 키 (영문 대문자 · 숫자 2~7, 16~64자)
+                             넣기/바꾸기: firebase functions:secrets:set CASHBOOK_TOTP_KEY
+                             보기:       firebase functions:secrets:access CASHBOOK_TOTP_KEY
+  CASHBOOK_PASSWORD_HASH   비밀번호 해시 (비밀번호 자체는 어디에도 두지 않는다)
+                             만들기: python3 server.py --hash-password   → 나온 한 줄을
+                             넣기:   firebase functions:secrets:set CASHBOOK_PASSWORD_HASH
+키나 비밀번호를 바꾸면 이전 로그인은 모두 끊긴다.
 
 Firestore (firestore.rules 로 밖에서는 전혀 읽고 쓸 수 없게 막는다. 여기서만 쓴다)
   cashbook/state               { rev, gz }   현재 데이터. gz = { cats, methods, accounts, entries } 를 JSON 으로 써서 gzip 한 것
@@ -31,6 +36,7 @@ import core
 
 REGION = 'asia-northeast3'    # 서울
 KEY_NAME = 'CASHBOOK_TOTP_KEY'
+PW_NAME = 'CASHBOOK_PASSWORD_HASH'
 COOKIE = '__session'          # Firebase Hosting 은 이 이름의 쿠키만 서버 코드로 넘겨준다
 SESSION_SEC = 12 * 60 * 60
 MAX_BODY = 24 * 1024 * 1024
@@ -188,9 +194,14 @@ def key():
     return secret if core.valid_secret(secret) else ''
 
 
-def key_id(secret):
-    """키가 바뀌면 달라지는 표식. 키를 바꾸면 이전 키로 한 로그인이 모두 끊기게 하는 데 쓴다."""
-    return hashlib.sha256(('cashbook:' + secret).encode()).hexdigest()[:16]
+def password_hash():
+    stored = (os.environ.get(PW_NAME) or '').strip()
+    return stored if core.valid_pw_hash(stored) else ''
+
+
+def key_id(secret, pw_hash):
+    """키나 비밀번호가 바뀌면 달라지는 표식. 바꾸면 이전 로그인이 모두 끊기게 하는 데 쓴다."""
+    return hashlib.sha256(('cashbook:' + secret + ':' + pw_hash).encode()).hexdigest()[:16]
 
 
 def token_id(token):
@@ -199,19 +210,20 @@ def token_id(token):
 
 def session_until(token):
     secret = key()
-    if not token or not secret:
+    pw_hash = password_hash()
+    if not token or not secret or not pw_hash:
         return 0
     snap = sessions().document(token_id(token)).get()
     d = snap.to_dict() if snap.exists else None
-    if not d or d.get('kid') != key_id(secret) or d.get('until', 0) <= time.time():
+    if not d or d.get('kid') != key_id(secret, pw_hash) or d.get('until', 0) <= time.time():
         return 0
     return d['until']
 
 
 @gfs.transactional
-def _login(tr, secret, user_id, code, tz):
+def _login(tr, secret, pw_hash, pw_ok, code):
     """('ok', 토큰, 만료 시각) | ('locked', 남은 초) | ('wrong' 또는 'used', 다음 시도까지 남은 초)"""
-    kid = key_id(secret)
+    kid = key_id(secret, pw_hash)
     g = guard_ref().get(transaction=tr).to_dict() or {}
     now = time.time()
     fails = g.get('fails', 0)
@@ -219,7 +231,7 @@ def _login(tr, secret, user_id, code, tz):
         return 'locked', math.ceil(g['until'] - now)
     last = g.get('last', 0) if g.get('kid') == kid else 0
     counter = core.matching_counter(secret, code)
-    right = counter is not None and user_id == core.today_id(tz)
+    right = counter is not None and pw_ok
     if not right or counter <= last:   # 한 번 쓴 번호는 다시 못 쓴다
         fails += 1
         until = now + min(3600, 30 * 2 ** (fails - FREE_FAILS)) if fails >= FREE_FAILS else 0
@@ -305,7 +317,14 @@ def do_post(req, path):
         if not secret:
             print(f'{KEY_NAME} 이 없거나 형식이 잘못되었습니다. firebase functions:secrets:set {KEY_NAME} 로 넣고 다시 배포하세요.')
             return reply(503, {'error': 'no_key'})
-        done = _login(db().transaction(), secret, body.get('id'), body.get('code'), body.get('tz'))
+        pw_hash = password_hash()
+        if not pw_hash:
+            print(f'{PW_NAME} 이 없거나 형식이 잘못되었습니다. python3 server.py --hash-password 로 만든 값을 '
+                  f'firebase functions:secrets:set {PW_NAME} 로 넣고 다시 배포하세요.')
+            return reply(503, {'error': 'no_password'})
+        # 비밀번호 확인(일부러 느린 계산)은 트랜잭션 밖에서 한 번만 한다. 번호가 틀려도 늘 계산한다.
+        pw_ok = core.check_password(pw_hash, body.get('pw'))
+        done = _login(db().transaction(), secret, pw_hash, pw_ok, body.get('code'))
         if done[0] == 'ok':
             drop_expired_sessions()
             return reply(200, {'until': int(done[2] * 1000)}, session_cookie(done[1], SESSION_SEC))
@@ -331,7 +350,7 @@ def do_post(req, path):
     return reply(404, {'error': 'not_found'})
 
 
-@https_fn.on_request(region=REGION, secrets=[KEY_NAME], memory=options.MemoryOption.MB_256, max_instances=3, timeout_sec=60)
+@https_fn.on_request(region=REGION, secrets=[KEY_NAME, PW_NAME], memory=options.MemoryOption.MB_256, max_instances=3, timeout_sec=60)
 def api(req: https_fn.Request) -> https_fn.Response:
     path = req.path.rstrip('/') or '/'
     try:

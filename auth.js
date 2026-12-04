@@ -1,15 +1,15 @@
 // 가계부 로그인 화면
 //
-// 아이디   : 오늘 날짜 8자리 (예: 20261125). 날짜가 바뀌면 아이디도 바뀐다.
-// 비밀번호 : 인증 앱(Google Authenticator 등)의 6자리 번호 (TOTP, 30초마다 바뀜).
+// 비밀번호 + 인증번호(인증 앱 Google Authenticator 등의 6자리, TOTP, 30초마다 바뀜) 둘 다 맞아야 들어간다.
 // 한 번 로그인하면 12시간 동안 유지되고, 그 시각이 지나면 쓰는 중이어도 다시 로그인해야 한다.
 //
-// 맞는지 확인하는 것은 서버(server.py)다. 인증 앱과 나눠 가진 키는 서버의 data/auth.json 에만 있고,
-// 화면으로는 어떤 경우에도 내려오지 않는다 (키는 서버 컴퓨터의 터미널에서 python3 server.py --show-key 로만 본다).
+// 맞는지 확인하는 것은 서버(server.py 또는 functions/)다. 비밀번호 해시와 인증 앱과 나눠 가진 키는 서버에만 있고,
+// 화면으로는 어떤 경우에도 내려오지 않는다. 둘 다 서버 컴퓨터의 터미널에서만 정한다 (python3 server.py --set-password,
+// --show-key). 화면에서 정하는 길은 일부러 두지 않았다 (새로 띄운 서버를 먼저 연 아무나 정해 버릴 수 있으므로).
 // 로그인하면 서버가 12시간짜리 쿠키를 준다. 여기에는 화면만 있다.
 //
 //   GET  /api/auth/status                  { loggedIn, until }
-//   POST /api/auth/login  { id, code, tz }
+//   POST /api/auth/login  { pw, code }     503 { error: 'no_password' } = 서버에 비밀번호가 아직 없음
 //   POST /api/auth/logout
 window.CashbookAuth = (() => {
   'use strict';
@@ -18,11 +18,6 @@ window.CashbookAuth = (() => {
   const PING = 'cashbook:auth-ping';     // 로그인·로그아웃을 다른 탭에 알리는 신호 (localStorage)
   // 서버 없이 브라우저 안에서만 확인하던 때 브라우저에 남겨 둔 키와 로그인 상태. 이제 쓰지 않으므로 보이면 지운다.
   const OLD_KEYS = ['cashbook:auth', 'cashbook:session'];
-
-  const pad2 = (n) => String(n).padStart(2, '0');
-  function todayId(d = new Date()) {
-    return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
-  }
 
   // ---------- 서버 ----------
   async function call(path, body) {
@@ -45,7 +40,7 @@ window.CashbookAuth = (() => {
       gate.className = 'auth';
       gate.addEventListener('submit', onSubmit);
       gate.addEventListener('input', (e) => {
-        if (e.target.matches('input')) e.target.value = e.target.value.replace(/\D/g, '');
+        if (e.target.matches('#authCode')) e.target.value = e.target.value.replace(/\D/g, '');
         const err = gate.querySelector('.auth-err');
         if (err) err.textContent = '';
       });
@@ -69,28 +64,29 @@ window.CashbookAuth = (() => {
     } catch (err) { /* 무시 */ }
     box(`
       ${notice ? `<p class="auth-notice">${notice}</p>` : ''}
-      <label class="auth-field"><span>아이디</span>
-        <input id="authId" type="text" inputmode="numeric" maxlength="8" autocomplete="off">
-      </label>
+      <input type="text" name="username" value="가계부" autocomplete="username" hidden>
       <label class="auth-field"><span>비밀번호</span>
+        <input id="authPw" type="password" maxlength="256" autocomplete="current-password">
+      </label>
+      <label class="auth-field"><span>인증번호</span>
         <input id="authCode" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="인증 앱 6자리">
       </label>
       <p class="auth-err" role="alert"></p>
       <button type="submit" class="btn primary block">로그인</button>`);
-    gate.querySelector('#authId').focus();
+    gate.querySelector('#authPw').focus();
   }
 
   let busy = false;
   async function onSubmit(e) {
     e.preventDefault();
     const codeEl = gate.querySelector('#authCode');
-    const idEl = gate.querySelector('#authId');
+    const pwEl = gate.querySelector('#authPw');
     const errEl = gate.querySelector('.auth-err');
     if (busy || !codeEl) return;
     busy = true;
     let res;
     try {
-      res = await call('/api/auth/login', { id: idEl.value.trim(), code: codeEl.value.trim(), tz: new Date().getTimezoneOffset() });
+      res = await call('/api/auth/login', { pw: pwEl.value, code: codeEl.value.trim() });
     } catch (err) {
       res = { status: 0, body: {} };
     }
@@ -105,12 +101,14 @@ window.CashbookAuth = (() => {
       // 번호는 한 번만 쓸 수 있다 (방금 다른 브라우저에서 로그인한 번호를 또 넣은 경우)
       errEl.textContent = res.body.error === 'used'
         ? '이미 사용한 번호입니다. 인증 앱에 다음 번호가 뜨면 넣어 주세요.'
-        : '아이디 또는 비밀번호가 올바르지 않습니다.';
+        : '비밀번호 또는 인증번호가 올바르지 않습니다.';
+    } else if (res.status === 503 && res.body.error === 'no_password') {
+      errEl.textContent = '서버에 비밀번호가 아직 정해지지 않았습니다. 서버 컴퓨터에서 먼저 정해 주세요 (README 참고).';
     } else {
       errEl.textContent = '서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.';
     }
     codeEl.value = '';
-    (idEl.value.trim() !== todayId() ? idEl : codeEl).focus();
+    (pwEl.value ? codeEl : pwEl).focus();
   }
 
   // ---------- 로그인 유지 / 만료 ----------
