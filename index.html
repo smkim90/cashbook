@@ -218,6 +218,36 @@
       <h1 class="page-title">대시보드</h1>
     </header>
 
+    <!-- 이번 달 예산: 목표와 지금까지 쓴 돈, 이대로 가면 달 말에 얼마인지 (생활 · 변동 나란히) -->
+    <section class="scard budget" id="budgetCard">
+      <h2>
+        <span>이번 달 예산 <small id="budgetSub"></small></span>
+        <span class="legend" aria-hidden="true">
+          <span><i class="bk-key used"></i>지금까지</span>
+          <span><i class="bk-key proj"></i>이대로 가면</span>
+          <span><i class="bk-key pace"></i>오늘 (지난 날만큼)</span>
+        </span>
+      </h2>
+      <table class="budget-table">
+        <colgroup><col class="bt-k"><col><col></colgroup>
+        <thead>
+          <tr>
+            <td></td>
+            <th scope="col"><span class="bt-head"><i class="sw life"></i>생활지출</span></th>
+            <th scope="col"><span class="bt-head"><i class="sw vary"></i>변동지출</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">목표 지출</th>
+            <td><label class="budget-input"><input type="text" inputmode="numeric" data-budget="life" placeholder="목표 없음" aria-label="목표 생활지출" autocomplete="off"><span>원</span></label></td>
+            <td><label class="budget-input"><input type="text" inputmode="numeric" data-budget="vary" placeholder="목표 없음" aria-label="목표 변동지출" autocomplete="off"><span>원</span></label></td>
+          </tr>
+        </tbody>
+        <tbody id="budgetBody"></tbody>
+      </table>
+    </section>
+
     <section class="scard">
       <h2>
         <span>월별 추이 <small>최근 6개월</small></span>

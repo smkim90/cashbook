@@ -69,6 +69,7 @@
   // fixeds:   [{ id, memo, payee, amount, catId, subId, methodId, day, time, from, skips, off, offAt, hidden, group }]  고정지출 템플릿 (아래 '고정지출')
   //            group 은 fgroups 의 id (고정지출 탭의 카드는 결제일 순)
   // fgroups:  [{ id, name }]  고정지출 그룹 (배열 순서가 화면 순서)
+  // budgets:  [{ id: 'monthly', life, vary }]  대시보드의 한 달 목표 생활지출 · 변동지출 (0이면 목표 없음)
   //
   // 데이터는 서버에 있다 (store.js → server.py). 시작할 때 받아 온 것을 그대로 쓰고,
   // 바꿀 때마다 직전과 달라진 점만 한 묶음으로 서버에 보낸다. 서버가 그 묶음을 변경 기록에 남긴다.
@@ -1164,6 +1165,14 @@
   const sumOf = (list, type, all = false) => list.reduce((acc, e) => (e.type === type && (all || !e.skip) ? acc + e.amount : acc), 0);
   const signed = (n) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${won(Math.abs(n))}원`;
   const pct = (part, whole) => (whole ? `${Math.round((part / whole) * 100)}%` : '');
+  // 지출은 셋으로 나눈다: 변동지출(줄 끝 버튼) → 고정지출(고정지출에서 넣은 것) → 나머지는 생활지출
+  const kindsOf = (list) => {
+    const k = { fixed: 0, life: 0, vary: 0 };
+    list.forEach((e) => {
+      if (e.type === 'expense') k[e.skip ? 'vary' : e.fixed || e.fixedId ? 'fixed' : 'life'] += e.amount;
+    });
+    return k;
+  };
   // 축 눈금용 짧은 표기: 1,200,000 → 120만
   const compactWon = (n) =>
     n >= 1e8 ? `${+(n / 1e8).toFixed(1)}억` : n >= 1e4 ? `${won(Math.round(n / 1e4))}만` : won(n);
@@ -1181,16 +1190,8 @@
     const pd = new Date(viewY, viewM - 1, 1);
     const prev = monthEntries(pd.getFullYear(), pd.getMonth());
     // 카드는 '변동지출 포함' 스위치와 상관없이 모든 내역으로 센다.
-    // 지출은 셋으로 나눈다: 변동지출(줄 끝 버튼) → 고정지출(고정지출에서 넣은 것) → 나머지는 생활지출
     const inc = sumOf(cur, 'income', true);
     const exp = sumOf(cur, 'expense', true);
-    const kindsOf = (list) => {
-      const k = { fixed: 0, life: 0, vary: 0 };
-      list.forEach((e) => {
-        if (e.type === 'expense') k[e.skip ? 'vary' : e.fixed || e.fixedId ? 'fixed' : 'life'] += e.amount;
-      });
-      return k;
-    };
     const kind = kindsOf(cur);
     const kindPrev = kindsOf(prev);
     const vsPrev = (now, before) => `지난달보다 ${signed(now - before)}`;
@@ -1491,6 +1492,113 @@
   // ---------- 대시보드 ----------
   // 이번 달까지 최근 6개월 수입/지출 막대 + 같은 값을 담은 표.
   // 합계 제외한 금액은 합계에 넣지 않고, 각 기둥 위에 점선 칸으로 따로 얹어 함께 보여준다.
+  // ---------- 대시보드: 이번 달 예산 (생활지출 · 변동지출을 늘 나란히) ----------
+  // 목표는 달마다 따로 두지 않고 하나만 둔다. 비교는 언제나 오늘이 속한 달로 한다.
+  // 이대로 가면 = 오늘까지 쓴 돈 ÷ 지난 날(오늘 포함) × 이번 달 날수
+  const BUDGET_ID = 'monthly';
+  const BUDGET_KINDS = [['life', '생활지출'], ['vary', '변동지출']];
+  const budgetGoal = () => db.budgets.find((b) => b.id === BUDGET_ID) || { id: BUDGET_ID, life: 0, vary: 0 };
+  function setBudgetGoal(k, v) {
+    const cur = budgetGoal();
+    if ((cur[k] || 0) === v) return;
+    const next = { ...cur, [k]: v };
+    const at = db.budgets.findIndex((b) => b.id === BUDGET_ID);
+    if (at >= 0) db.budgets[at] = next;
+    else db.budgets.push(next);
+    const name = BUDGET_KINDS.find(([kk]) => kk === k)[1];
+    save(v ? `목표 ${name} ${won(v)}원` : `목표 ${name} 지움`);
+    toast(v ? `목표 ${name}를 ${won(v)}원으로 정했어요` : `목표 ${name}를 지웠어요`);
+  }
+
+  function renderBudget() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth();
+    const dim = new Date(y, m + 1, 0).getDate();
+    const day = now.getDate();
+    const daysLeft = dim - day + 1; // 오늘 포함
+    const used = kindsOf(monthEntries(y, m));
+    const goal = budgetGoal();
+    $('#budgetSub').textContent = `${m + 1}월 · ${dim}일 중 ${day}일째`;
+
+    // 목표 칸: 입력 중인 칸은 건드리지 않는다
+    document.querySelectorAll('#budgetCard [data-budget]').forEach((inp) => {
+      if (inp !== document.activeElement) inp.value = goal[inp.dataset.budget] ? won(goal[inp.dataset.budget]) : '';
+    });
+
+    const pctOf = (a, b) => Math.round((a / b) * 100);
+    const pace = (day / dim) * 100;
+    const cols = BUDGET_KINDS.map(([k, name]) => {
+      const u = used[k];
+      const g = goal[k] || 0;
+      const proj = Math.round((u / day) * dim);
+      const c = { used: '', status: '', proj: '', perDay: '' };
+      c.used = `<strong>${won(u)}원</strong><small>하루 평균 ${won(Math.round(u / day))}원</small>`;
+      if (!g) {
+        c.status = `<span class="bt-none">목표를 넣으면 비교해요</span>`;
+        c.proj = `<strong>${won(proj)}원</strong><small>목표 없음</small>`;
+        c.perDay = `<span class="bt-none">—</span>`;
+        return c;
+      }
+      const rest = g - u;
+      const w = (v) => Math.min(100, (v / g) * 100).toFixed(1);
+      const bar =
+        `<div class="bt-bar ${k}${u > g ? ' over' : ''}" role="img" aria-label="${name} 목표의 ${pctOf(u, g)}% 사용, 이대로 가면 ${pctOf(proj, g)}%, 달은 ${Math.round(pace)}% 지남">` +
+        `<i class="proj" style="width:${w(proj)}%"></i><i class="used" style="width:${w(u)}%"></i><i class="pace" style="left:${pace.toFixed(1)}%"></i></div>`;
+      c.status =
+        bar +
+        (rest >= 0
+          ? `<div class="bt-line"><strong class="ok">${won(rest)}원 남음</strong><small>${pctOf(rest, g)}% 남음 · ${pctOf(u, g)}% 사용</small></div>`
+          : `<div class="bt-line"><strong class="bad">${won(-rest)}원 넘음</strong><small>목표의 ${pctOf(u, g)}% 사용</small></div>`);
+      const diff = proj - g;
+      c.proj =
+        `<strong class="${diff > 0 ? 'bad' : 'ok'}">${won(proj)}원</strong>` +
+        (diff > 0
+          ? `<small>목표보다 ${won(diff)}원 많아요 (+${pctOf(diff, g)}%)</small>`
+          : `<small>목표보다 ${won(-diff)}원 적어요 (−${pctOf(-diff, g)}%)</small>`);
+      c.perDay =
+        rest > 0
+          ? `<strong>${won(Math.floor(rest / daysLeft))}원</strong><small>남은 ${won(rest)}원 ÷ ${daysLeft}일</small>`
+          : `<strong class="bad">0원</strong><small>이미 목표를 다 썼어요</small>`;
+      return c;
+    });
+    const row = (label, key, hint = '') =>
+      `<tr><th scope="row">${label}${hint ? `<small>${hint}</small>` : ''}</th>${cols.map((c, i) => `<td class="${BUDGET_KINDS[i][0]}">${c[key]}</td>`).join('')}</tr>`;
+    $('#budgetBody').innerHTML =
+      row('이번 달 지출', 'used') +
+      row('목표 대비', 'status') +
+      row('이대로 가면', 'proj', `하루 평균 × ${dim}일`) +
+      row('남은 날 하루에', 'perDay', `오늘 포함 ${daysLeft}일`);
+  }
+  $('#budgetCard').addEventListener('input', (e) => {
+    const a = e.target.closest('[data-budget]');
+    if (!a) return;
+    const digitsBefore = a.value.slice(0, a.selectionStart).replace(/\D/g, '').length;
+    const digits = a.value.replace(/\D/g, '').slice(0, 13);
+    a.value = digits ? Number(digits).toLocaleString('ko-KR') : '';
+    let pos = 0;
+    for (let seen = 0; seen < digitsBefore && pos < a.value.length; pos++) {
+      if (/\d/.test(a.value[pos])) seen++;
+    }
+    a.setSelectionRange(pos, pos);
+  });
+  $('#budgetCard').addEventListener('change', (e) => {
+    const a = e.target.closest('[data-budget]');
+    if (!a) return;
+    setBudgetGoal(a.dataset.budget, parseInt(a.value.replace(/\D/g, ''), 10) || 0);
+    renderBudget();
+  });
+  $('#budgetCard').addEventListener('keydown', (e) => {
+    const a = e.target.closest('[data-budget]');
+    if (!a) return;
+    if (e.key === 'Enter') a.blur(); // 바뀌었으면 change 로 저장된다
+    else if (e.key === 'Escape') {
+      const g = budgetGoal()[a.dataset.budget];
+      a.value = g ? won(g) : '';
+      a.blur();
+    }
+  });
+
   function renderTrend() {
     const today = new Date();
     const months = [];
@@ -3078,8 +3186,10 @@
   const VIEW_NAMES = { ledger: '내역 관리', stats: '월별 통계', dash: '대시보드', bulk: '일괄 추가', cal: '달력', fixed: '고정지출' };
   function refresh() {
     if (view === 'stats') renderStats();
-    else if (view === 'dash') renderTrend();
-    else if (view === 'bulk') renderBulk();
+    else if (view === 'dash') {
+      renderBudget();
+      renderTrend();
+    } else if (view === 'bulk') renderBulk();
     else if (view === 'cal') renderCalView();
     else if (view === 'fixed') renderFixed();
     else renderLedger();

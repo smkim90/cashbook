@@ -1076,6 +1076,48 @@ button.bar-row { cursor: pointer; font: inherit; color: inherit; }
 .m-date { flex: none; width: 78px; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .m-date small { display: block; font-size: 12px; color: var(--muted); }
 
+/* 이번 달 예산 (대시보드) — 생활지출 · 변동지출 두 칸을 같은 줄끼리 맞춰 둔다 */
+.scard.budget { margin-bottom: 16px; }
+.budget-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
+.budget-table .bt-k { width: 150px; }
+.budget-table th, .budget-table td { padding: 12px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line-2); }
+.budget-table td + td { border-left: 1px solid var(--line-2); }
+.budget-table tbody:last-child tr:last-child > * { border-bottom: 0; }
+.budget-table thead th { padding-top: 0; font-size: 14px; font-weight: 700; color: var(--text); }
+.budget-table thead td { padding-top: 0; }
+.budget-table tbody th { font-size: 13px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
+.budget-table tbody th small { display: block; margin-top: 2px; font-size: 11px; font-weight: 400; color: var(--muted); }
+.budget-table td strong { display: block; font-size: 17px; font-weight: 700; color: var(--text); }
+.budget-table td small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+.budget-table .ok { color: var(--brand); }
+.budget-table .bad { color: var(--danger); }
+.bt-head { display: inline-flex; align-items: center; gap: 8px; }
+.sw.life { background: var(--brand-solid); }
+.sw.vary { background: var(--vary-solid); }
+.bt-none { font-size: 13px; color: var(--placeholder); }
+.budget-input { display: flex; align-items: baseline; gap: 6px; max-width: 260px; }
+.budget-input input {
+  flex: 1; min-width: 0; height: 38px; padding: 0 12px;
+  font: inherit; font-size: 17px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums;
+  color: var(--text); background: var(--input); border: 1px solid var(--line); border-radius: var(--radius-s);
+}
+.budget-input input::placeholder { font-size: 14px; font-weight: 500; color: var(--placeholder); }
+.budget-input input:hover { border-color: var(--line-strong); }
+.budget-input input:focus { outline: none; border-color: var(--brand-line); box-shadow: 0 0 0 3px var(--brand-weak); }
+.budget-input span { font-size: 14px; font-weight: 600; color: var(--text-2); }
+/* 막대: 옅은 칸 = 이대로 가면, 진한 칸 = 지금까지, 세로선 = 오늘 (달이 지난 만큼) */
+.bt-bar { position: relative; height: 10px; margin: 4px 0 10px; border-radius: 5px; background: var(--track); }
+.bt-bar i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 5px; }
+.bt-bar.life { --bt: var(--brand-solid); }
+.bt-bar.vary { --bt: var(--vary-solid); }
+.bt-bar.over { --bt: var(--danger); }
+.bt-bar .proj { background: var(--bt); opacity: 0.28; }
+.bt-bar .used { background: var(--bt); }
+.bt-bar .pace { width: 2px; top: -4px; bottom: -4px; margin-left: -1px; border-radius: 1px; background: var(--text); }
+.bk-key { width: 14px; height: 8px; border-radius: 3px; background: var(--muted); }
+.bk-key.proj { opacity: 0.35; }
+.bk-key.pace { width: 2px; height: 12px; border-radius: 1px; background: var(--text); }
+
 /* 월별 추이 */
 .legend { display: flex; gap: 14px; font-size: 13px; font-weight: 500; color: var(--text-2); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }

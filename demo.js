@@ -148,6 +148,7 @@
       entries,
       fixeds,
       fgroups,
+      budgets: [{ id: 'monthly', life: 900000, vary: 300000 }],
     };
   }
 
