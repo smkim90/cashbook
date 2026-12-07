@@ -1,13 +1,14 @@
 # main 에 푸시하면 가계부를 Firebase 에 올린다.
 #
 # 구글 로그인은 키 파일 없이 한다(Workload Identity Federation). 이 저장소의 main 브랜치에서 도는 작업만
-# 배포용 서비스 계정을 쓸 수 있게 구글 쪽에 설정해 두었다. GitHub 에 저장해 둔 비밀 값은 없다.
+# 배포용 서비스 계정을 쓸 수 있게 구글 쪽에 설정해 두었다. GitHub 에 구글 키나 비밀번호는 없다.
 #
-# 프로젝트 이름 같은 식별자는 코드에 두지 않고 저장소 설정의 Actions variables 에 둔다.
+# 프로젝트 이름 같은 식별자는 코드에 두지 않고 저장소 설정의 Actions secrets 에 둔다.
+# (저장소가 공개면 실행 로그도 공개된다. variables 는 로그에 그대로 찍히고, secrets 는 *** 로 가려진다)
 #   FIREBASE_PROJECT     Firebase 프로젝트 ID
 #   GCP_WIF_PROVIDER     projects/<번호>/locations/global/workloadIdentityPools/<풀>/providers/<공급자>
 #   GCP_SERVICE_ACCOUNT  배포용 서비스 계정 메일
-# 값이 없으면(포크 등) 배포하지 않고 건너뛴다.
+# Actions variables 의 DEPLOY 가 on 일 때만 배포한다 (포크 등에서는 건너뛴다).
 # 가계부 데이터와 인증 앱 키는 여기를 거치지 않는다 (데이터는 Firestore, 키는 Secret Manager 에만 있다).
 name: 배포
 
@@ -26,17 +27,22 @@ permissions:
 
 jobs:
   deploy:
-    if: ${{ vars.FIREBASE_PROJECT != '' }}
+    if: ${{ vars.DEPLOY == 'on' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: 로그에서 프로젝트 번호 가리기
+        env:
+          PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+        run: echo "::add-mask::$(echo "$PROVIDER" | cut -d/ -f2)"
+
       - uses: actions/checkout@v4
 
       - name: 구글 로그인 (키 파일 없이)
         uses: google-github-actions/auth@v2
         with:
-          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
 
       - uses: actions/setup-python@v5
         with:
@@ -50,4 +56,9 @@ jobs:
           node-version: '22'
 
       - name: Firebase에 배포
-        run: npx --yes firebase-tools@15.37.0 deploy --only firestore:rules,functions,hosting --project "${{ vars.FIREBASE_PROJECT }}" --non-interactive --force
+        shell: bash   # pipefail 이 켜져서, 뒤에 sed 가 붙어도 배포가 실패하면 실패로 끝난다
+        env:
+          FIREBASE_PROJECT: ${{ secrets.FIREBASE_PROJECT }}
+        run: |
+          npx --yes firebase-tools@15.37.0 deploy --only firestore:rules,functions,hosting --project "$FIREBASE_PROJECT" --non-interactive --force 2>&1 \
+            | sed -uE 's#https://[A-Za-z0-9.-]+\.(run\.app|cloudfunctions\.net)[^[:space:]]*#(함수 주소는 가림)#g'

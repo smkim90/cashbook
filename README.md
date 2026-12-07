@@ -46,7 +46,7 @@
   - 둘 다 서버 컴퓨터의 터미널에서만 정합니다. 화면에서 정하는 길은 일부러 두지 않았습니다 (새로 띄운 서버를 먼저 연 아무나 정해 버릴 수 있으므로).
   - 한 번 쓴 번호는 다시 못 쓰고, 연속으로 틀리면 점점 길게 잠급니다. 세션은 HttpOnly · SameSite=Strict 쿠키로 12시간입니다.
 - **데이터 접근**: Firestore 보안 규칙은 모든 직접 접근을 막고, 서버 코드만 읽고 씁니다.
-- **배포**: `main` 에 푸시하면 GitHub Actions 가 Firebase 에 올립니다. 구글 로그인은 키 파일 없이 Workload Identity Federation 으로 하고, GitHub 에 저장한 비밀 값은 없습니다. 같은 푸시로 데모 사이트도 GitHub Pages 에 올라갑니다.
+- **배포**: `main` 에 푸시하면 GitHub Actions 가 Firebase 에 올립니다. 구글 로그인은 키 파일 없이 Workload Identity Federation 으로 하고, GitHub 에는 구글 키도 비밀번호도 두지 않습니다. 같은 푸시로 데모 사이트도 GitHub Pages 에 올라갑니다.
 - **데모**: `demo.js` 가 브라우저 안에서 `/api` 요청을 대신 받는 가짜 서버입니다. 화면 코드는 실제와 같은 것을 그대로 씁니다.
 
 ## 처음 시작하기 (내 컴퓨터에서)

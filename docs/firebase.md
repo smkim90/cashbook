@@ -72,7 +72,7 @@ firebase deploy --only firestore:rules,functions,hosting
   1. 배포용 서비스 계정을 만들고 Firebase 배포에 필요한 권한을 줍니다.
   2. GitHub 용 Workload Identity 풀과 공급자를 만듭니다. 조건은 "이 저장소의 main 브랜치"로만 제한합니다.
   3. 그 공급자가 서비스 계정을 쓸 수 있게 연결합니다.
-- **저장소 설정:** Settings → Secrets and variables → Actions → Variables 에 아래 세 개를 넣습니다. 비밀 값(Secrets)은 하나도 필요 없습니다.
+- **저장소 설정:** Settings → Secrets and variables → Actions 의 **Secrets** 에 아래 세 개를 넣고, **Variables** 에 `DEPLOY` = `on` 을 넣습니다. 세 값은 비밀번호가 아니지만, 공개 저장소는 실행 로그도 공개되므로 로그에서 가려지도록 Secrets 에 둡니다.
 
 | 이름 | 값 |
 |---|---|
@@ -80,4 +80,4 @@ firebase deploy --only firestore:rules,functions,hosting
 | `GCP_WIF_PROVIDER` | `projects/<프로젝트 번호>/locations/global/workloadIdentityPools/<풀>/providers/<공급자>` |
 | `GCP_SERVICE_ACCOUNT` | 배포용 서비스 계정 메일 |
 
-변수가 없으면 워크플로는 배포하지 않고 건너뜁니다 (포크한 저장소 등).
+`DEPLOY` 가 `on` 이 아니면 워크플로는 배포하지 않고 건너뜁니다 (포크한 저장소 등).
