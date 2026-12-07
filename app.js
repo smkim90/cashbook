@@ -2595,7 +2595,7 @@
   let fxEdit = false; // 그룹 편집 중 (이때만 끌어서 옮기기 · 이름 바꾸기 · 삭제 · 그룹 추가)
   const GRIP = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="3.5" r="1.3"/><circle cx="10.5" cy="3.5" r="1.3"/><circle cx="5.5" cy="8" r="1.3"/><circle cx="10.5" cy="8" r="1.3"/><circle cx="5.5" cy="12.5" r="1.3"/><circle cx="10.5" cy="12.5" r="1.3"/></svg>';
 
-  // 보는 방식: 그룹별 보기(기본) 또는 결제일 순으로만. 이 브라우저에만 기억한다
+  // 보는 방식: 그룹별 보기(기본) 또는 오늘을 기준으로 지나간 · 남은 결제일. 이 브라우저에만 기억한다
   let fxGroupView = true;
   try {
     fxGroupView = localStorage.getItem('cashbook.fxGroupView') !== 'off';
@@ -2625,7 +2625,8 @@
   }
 
   // 목록: 카드는 켜진 것 먼저, 그다음 결제일(1일 → 31일) · 시간 순.
-  // 그룹별 보기면 그룹마다 묶고 맨 아래에 '그룹 없음', 아니면(또는 그룹이 없으면) 카드만.
+  // 그룹별 보기면 그룹마다 묶고 맨 아래에 '그룹 없음' (만든 그룹이 없으면 카드만).
+  // 끄면 이번 달 결제일이 지나간 것 · 남은 것(오늘 포함) 두 묶음. 비어 있어도 둘 다 늘 보여준다.
   function renderFixedCards() {
     const now = thisYm();
     const linked = linkedMap();
@@ -2654,6 +2655,20 @@
     const box = $('#fixedCards');
     box.classList.toggle('grouped', grouped);
     box.classList.toggle('editing', fxEdit);
+    if (!fxGroupView && list.length) {
+      const d = new Date().getDate();
+      const mon = Number(now.slice(5));
+      const last = new Date(Number(now.slice(0, 4)), mon, 0).getDate();
+      const passed = ({ t }) => Number(planAt(t, now).slice(8, 10)) < d; // 31일처럼 없는 날은 말일로 친다
+      const span = (a, b) => (a === b ? `${mon}월 ${a}일` : `${mon}월 ${a}일 ~ ${b}일`);
+      const part = (cls, name, hint, xs, none) =>
+        `<section class="fx-group ${cls}"><header class="fx-group-head"><h2>${name}${hint ? ` <small>${hint}</small>` : ''}</h2></header>` +
+        `<div class="fx-grid">${cards(xs)}<p class="fx-drop-empty">${none}</p></div></section>`;
+      box.innerHTML =
+        part('past', '지나간 결제일', d > 1 ? span(1, d - 1) : '', list.filter(passed), '이번 달에 지나간 결제일이 아직 없어요') +
+        part('next', '남은 결제일', `${span(d, last)} · 오늘 포함`, list.filter((x) => !passed(x)), '이번 달 결제일이 모두 지나갔어요');
+      return;
+    }
     if (!grouped) {
       box.innerHTML = list.length
         ? `<div class="fx-grid" data-fx-drop="">${cards(list)}</div>`
