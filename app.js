@@ -1594,34 +1594,29 @@
     }
   });
 
+  // 월별 추이: 변동지출(변동수입)도 나누지 않고 모두 더한다 (월별 통계의 수입 · 지출합계 · 순수익과 같은 금액)
   function renderTrend() {
     const today = new Date();
     const months = [];
     for (let i = 5; i >= 0; i--) {
       const d = new Date(today.getFullYear(), today.getMonth() - i, 1);
       const list = monthEntries(d.getFullYear(), d.getMonth());
-      const inc = sumOf(list, 'income');
-      const exp = sumOf(list, 'expense');
-      months.push({
-        y: d.getFullYear(), m: d.getMonth(), inc, exp,
-        incSkip: sumOf(list, 'income', true) - inc, expSkip: sumOf(list, 'expense', true) - exp,
-      });
+      months.push({ y: d.getFullYear(), m: d.getMonth(), inc: sumOf(list, 'income', true), exp: sumOf(list, 'expense', true) });
     }
     const label = (x) => `${x.y !== today.getFullYear() ? `${String(x.y).slice(2)}년 ` : ''}${x.m + 1}월`;
 
-    const skipNote = (v) => (v ? `<small>변동 ${won(v)}</small>` : '');
     $('#trendTable').innerHTML =
       `<thead><tr><th scope="col">월</th><th scope="col">수입</th><th scope="col">지출</th><th scope="col">합계</th></tr></thead><tbody>` +
       months
         .map(
           (x, i) =>
-            `<tr class="${i === 5 ? 'cur' : ''}"><th scope="row">${label(x)}</th><td>${won(x.inc)}${skipNote(x.incSkip)}</td><td>${won(x.exp)}${skipNote(x.expSkip)}</td><td>${signed(x.inc - x.exp).replace(/[+원]/g, '')}</td></tr>`,
+            `<tr class="${i === 5 ? 'cur' : ''}"><th scope="row">${label(x)}</th><td>${won(x.inc)}</td><td>${won(x.exp)}</td><td>${signed(x.inc - x.exp).replace(/[+원]/g, '')}</td></tr>`,
         )
         .join('') +
       `</tbody>`;
 
     const box = $('#trendChart');
-    const top = Math.max(...months.map((x) => Math.max(x.inc + x.incSkip, x.exp + x.expSkip)));
+    const top = Math.max(...months.map((x) => Math.max(x.inc, x.exp)));
     if (!top) {
       box.innerHTML = `<p class="stats-empty">최근 6개월 내역이 없어요.</p>`;
       return;
@@ -1649,14 +1644,6 @@
       return `<path class="col ${cls}" d="M${x},${T + ph}V${yy + r}Q${x},${yy} ${x + r},${yy}H${x + cw - r}Q${x + cw},${yy} ${x + cw},${yy + r}V${T + ph}Z"/>`;
     };
 
-    // 합계 제외 금액: 기둥 바로 위에 점선 테두리 칸 (너무 작아도 보이게 최소 3px)
-    const skipCol = (x, base, v, cls) => {
-      if (!v) return '';
-      const y1 = y(base) - (base ? 2 : 0);
-      const y0 = Math.min(y(base + v), y1 - 3);
-      return `<rect class="col skip ${cls}" x="${x + 0.5}" y="${y0}" width="${cw - 1}" height="${y1 - y0}" rx="2"/>`;
-    };
-
     let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="최근 6개월 수입·지출">`;
     for (let v = 0; v <= yMax + step / 2; v += step) {
       svg += `<line class="grid ${v === 0 ? 'base' : ''}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/>`;
@@ -1666,9 +1653,8 @@
       const x0 = L + i * bw;
       const c = x0 + bw / 2;
       // 달 전체가 hover/포커스 대상. 막대는 그 위에 그리되 포인터는 통과시킨다.
-      svg += `<rect class="hit" x="${x0}" y="${T}" width="${bw}" height="${ph}" rx="6" tabindex="0" role="button" data-i="${i}" aria-label="${x.y}년 ${x.m + 1}월: 수입 ${won(x.inc)}원, 지출 ${won(x.exp)}원${x.incSkip || x.expSkip ? `, 변동수입 ${won(x.incSkip)}원, 변동지출 ${won(x.expSkip)}원` : ''}. 누르면 이 달의 월별 통계로 이동"/>`;
+      svg += `<rect class="hit" x="${x0}" y="${T}" width="${bw}" height="${ph}" rx="6" tabindex="0" role="button" data-i="${i}" aria-label="${x.y}년 ${x.m + 1}월: 수입 ${won(x.inc)}원, 지출 ${won(x.exp)}원. 누르면 이 달의 월별 통계로 이동"/>`;
       svg += col(c - cw - 1, x.inc, 'income') + col(c + 1, x.exp, 'expense');
-      svg += skipCol(c - cw - 1, x.inc, x.incSkip, 'income') + skipCol(c + 1, x.exp, x.expSkip, 'expense');
       svg += `<text class="xlab ${i === 5 ? 'cur' : ''}" x="${c}" y="${H - 9}" text-anchor="middle">${label(x)}</text>`;
     });
     box.innerHTML = svg + `</svg><div class="tip" hidden></div>`;
@@ -1680,9 +1666,7 @@
         `<div class="tip-title">${x.y}년 ${x.m + 1}월</div>` +
         `<div class="tip-row"><i class="key income"></i><span>수입</span><strong>${won(x.inc)}원</strong></div>` +
         `<div class="tip-row"><i class="key expense"></i><span>지출</span><strong>${won(x.exp)}원</strong></div>` +
-        `<div class="tip-row sum"><i></i><span>합계</span><strong>${signed(x.inc - x.exp).replace('+', '')}</strong></div>` +
-        (x.incSkip ? `<div class="tip-row"><i class="key skip income"></i><span>변동수입</span><strong>${won(x.incSkip)}원</strong></div>` : '') +
-        (x.expSkip ? `<div class="tip-row"><i class="key skip expense"></i><span>변동지출</span><strong>${won(x.expSkip)}원</strong></div>` : '');
+        `<div class="tip-row sum"><i></i><span>합계</span><strong>${signed(x.inc - x.exp).replace('+', '')}</strong></div>`;
       tip.hidden = false;
       // 가리키는 달의 막대를 덮지 않게 옆에 띄운다 (오른쪽에 자리가 없으면 왼쪽)
       const x0 = L + Number(hit.dataset.i) * bw;
