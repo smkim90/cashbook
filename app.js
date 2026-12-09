@@ -1605,12 +1605,13 @@
     }
     const label = (x) => `${x.y !== today.getFullYear() ? `${String(x.y).slice(2)}년 ` : ''}${x.m + 1}월`;
 
+    const netCls = (x) => (x.inc > x.exp ? 'plus' : x.inc < x.exp ? 'minus' : ''); // 합계: 남으면 초록, 모자라면 빨강
     $('#trendTable').innerHTML =
       `<thead><tr><th scope="col">월</th><th scope="col">수입</th><th scope="col">지출</th><th scope="col">합계</th></tr></thead><tbody>` +
       months
         .map(
           (x, i) =>
-            `<tr class="${i === 5 ? 'cur' : ''}"><th scope="row">${label(x)}</th><td>${won(x.inc)}</td><td>${won(x.exp)}</td><td>${signed(x.inc - x.exp).replace(/[+원]/g, '')}</td></tr>`,
+            `<tr class="${i === 5 ? 'cur' : ''}"><th scope="row">${label(x)}</th><td>${won(x.inc)}</td><td>${won(x.exp)}</td><td class="${netCls(x)}">${signed(x.inc - x.exp).replace(/[+원]/g, '')}</td></tr>`,
         )
         .join('') +
       `</tbody>`;
@@ -1666,7 +1667,7 @@
         `<div class="tip-title">${x.y}년 ${x.m + 1}월</div>` +
         `<div class="tip-row"><i class="key income"></i><span>수입</span><strong>${won(x.inc)}원</strong></div>` +
         `<div class="tip-row"><i class="key expense"></i><span>지출</span><strong>${won(x.exp)}원</strong></div>` +
-        `<div class="tip-row sum"><i></i><span>합계</span><strong>${signed(x.inc - x.exp).replace('+', '')}</strong></div>`;
+        `<div class="tip-row sum"><i></i><span>합계</span><strong class="${netCls(x)}">${signed(x.inc - x.exp).replace('+', '')}</strong></div>`;
       tip.hidden = false;
       // 가리키는 달의 막대를 덮지 않게 옆에 띄운다 (오른쪽에 자리가 없으면 왼쪽)
       const x0 = L + Number(hit.dataset.i) * bw;
